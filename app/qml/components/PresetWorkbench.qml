@@ -569,6 +569,8 @@ Item {
                 // 排序下拉
                 SelectBox {
                     id: sortBox
+                    // 顶栏不是表单：宽度应由内容决定，不能像表单字段那样吃掉整条空白。
+                    fullWidth: false
                     Layout.preferredWidth: 116
                     Layout.preferredHeight: 30
                     controlSize: "sm"
@@ -606,6 +608,7 @@ Item {
 
                 // 网格 / 列表切换
                 SegmentedControl {
+                    fillWidth: false
                     Layout.preferredHeight: 30
                     accessibleName: "视图模式"
                     options: [

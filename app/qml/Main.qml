@@ -1899,7 +1899,7 @@ ApplicationWindow {
                 IconButton { iconName: AppIcons.close; tooltip: "关闭"; buttonSize: 30; onClicked: dataRelationsDrawer.close() }
             }
             SegmentedControl {
-                Layout.fillWidth: false
+                // 抽屉顶部的类型切换是主导航，保持满宽（默认 fillWidth: true）。
                 Layout.preferredHeight: 34
                 accessibleName: "数据关系类型"
                 options: [
@@ -4039,6 +4039,7 @@ ApplicationWindow {
                                 spacing: 8
                                 SegmentedControl {
                                     id: batchFormatControl
+                                    fillWidth: false
                                     Layout.preferredWidth: 158
                                     Layout.preferredHeight: 32
                                     options: [
@@ -4049,13 +4050,28 @@ ApplicationWindow {
                                     accessibleName: "输出格式"
                                     onActivated: value => batchExport.fileFormat = value
                                 }
-                                BodyLabel { text: "大小 KB"; Layout.preferredWidth: 48; font.pixelSize: 11 }
+                                // 体积上限只对 JPG 有意义：PNG 是无损，填了不起作用。
+                                // 选中 PNG 时换成一句说明，避免留下一个"改了没反应"的输入框。
+                                BodyLabel {
+                                    text: "大小 KB"
+                                    Layout.preferredWidth: 48
+                                    font.pixelSize: Theme.fontSizeXs
+                                    visible: batchExport.fileFormat === "jpg"
+                                }
                                 ExportField {
                                     Layout.fillWidth: false
                                     Layout.preferredHeight: 32
+                                    visible: batchExport.fileFormat === "jpg"
                                     text: String(batchExport.maxFileSizeKB)
                                     placeholder: "0（不限制）"
                                     onCommitted: value => batchExport.maxFileSizeKB = Math.max(0, parseInt(value) || 0)
+                                }
+                                BodyLabel {
+                                    Layout.fillWidth: true
+                                    visible: batchExport.fileFormat !== "jpg"
+                                    text: "PNG 无损，不限制体积"
+                                    color: Theme.textMuted
+                                    font.pixelSize: Theme.fontSizeXs
                                 }
                             }
                         }
@@ -5365,7 +5381,9 @@ ApplicationWindow {
                                            : workspace.duplicateSelectedLayer()
                             }
                             IconButton {
-                                iconName: AppIcons.copy
+                                // 不能和「复制图层」共用 copy 图标：两个按钮并排、同图标，
+                                // 只有悬停 480ms 的 tooltip 能区分，等于没有区分。
+                                iconName: AppIcons.sparkles
                                 tooltip: "复制图层样式"
                                 buttonSize: 28
                                 visible: workspace.selectedLayerCount <= 1
@@ -9331,6 +9349,7 @@ ApplicationWindow {
                         onClicked: workspace.setZoomFactor(workspace.zoomFactor / 1.1)
                     }
                     Rectangle {
+                        id: zoomTrack
                         width: 92
                         height: 4
                         anchors.verticalCenter: parent.verticalCenter
@@ -9338,6 +9357,25 @@ ApplicationWindow {
                         color: Theme.borderStrong
                         Rectangle { width: parent.width * Math.log(workspace.zoomFactor / 0.1) / Math.log(100); height: 4; radius: 2; color: Theme.accent }
                         Rectangle { x: parent.width * Math.log(workspace.zoomFactor / 0.1) / Math.log(100) - 6; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 12; radius: 6; color: Theme.textPrimary; border.width: 2; border.color: Theme.accentPressed }
+
+                        // 轨道本身只有 4px 高，热区上下各扩 8px 到 20px，只为了能稳稳拖住。
+                        // 缩放按对数映射：0.1x…10x 均匀分布在 92px 上，和上方进度条的算法互逆。
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.topMargin: -8
+                            anchors.bottomMargin: -8
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            function applyZoom(localX) {
+                                var ratio = Math.max(0, Math.min(1, localX / zoomTrack.width))
+                                workspace.setZoomFactor(0.1 * Math.pow(100, ratio))
+                            }
+                            onPressed: mouse => applyZoom(mouse.x)
+                            onPositionChanged: mouse => { if (pressed) applyZoom(mouse.x) }
+                            ToolTip.visible: containsMouse
+                            ToolTip.text: "拖动调整缩放"
+                            ToolTip.delay: 600
+                        }
                     }
                     IconButton {
                         iconName: AppIcons.zoomIn; tooltip: "放大"; buttonSize: 24
@@ -9356,6 +9394,10 @@ ApplicationWindow {
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: workspace.resetView()
                                         }
+                                        // 点数字会重置视图，光看 100% 猜不出来，必须给提示。
+                                        ToolTip.visible: fitZoomMouse.containsMouse
+                                        ToolTip.text: "重置为实际像素 100%（适合窗口 Ctrl+1）"
+                                        ToolTip.delay: 500
                                     }
                                 }
             }

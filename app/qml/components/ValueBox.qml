@@ -32,7 +32,7 @@ Rectangle {
     radius: Theme.radiusSmall
     color: Theme.bgControl
     border.width: 1
-    border.color: root.invalid ? Theme.danger : (input.activeFocus ? Theme.focusRing : Theme.border)
+    border.color: root.invalid ? Theme.danger : (input.activeFocus ? Theme.focusRing : Theme.inputBorder)
 
     Behavior on border.color {
         ColorAnimation { duration: Theme.motionFast }

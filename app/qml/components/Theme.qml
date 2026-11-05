@@ -19,6 +19,11 @@ QtObject {
 
     readonly property color border: darkMode ? "#292929" : "#e8e8e5"
     readonly property color borderStrong: darkMode ? "#3a3a3a" : "#d5d5d2"
+    // 文本输入类控件的静止边框。`border` 对 bgControl 只有 1.07:1（深色），
+    // 等于没画：名称/位置/尺寸这些框在被清空后与面板融为一体。
+    // 这里单独取一档，实测深色 1.62:1 / 浅色 1.66:1（对 bgControl），
+    // 既能看见边界，又不到 3:1 那种线框图观感。悬停态在组件里用 Qt.lighter 提亮。
+    readonly property color inputBorder: darkMode ? "#454545" : "#c9c9c4"
     readonly property color focusRing: darkMode ? "#f1f1ef" : "#171716"
     readonly property color gridDot: darkMode ? "#3a3a3a" : "#d7d7d1"
 

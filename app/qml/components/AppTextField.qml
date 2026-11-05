@@ -35,7 +35,7 @@ TextField {
                       ? Theme.danger
                       : (root.activeFocus
                          ? Theme.focusRing
-                         : (root.hovered ? Theme.borderStrong : Theme.border))
+                         : (root.hovered ? Qt.lighter(Theme.inputBorder, 1.35) : Theme.inputBorder))
         Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
     }
 

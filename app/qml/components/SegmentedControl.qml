@@ -7,7 +7,10 @@ Rectangle {
     property var options: []
     property var value: options.length > 0 ? options[0].value : undefined
     property int optionHeight: 20
-    property bool fillWidth: false // compact(inline pill) by default, true = full-width big bar
+    // 默认填满所在列（与 AppTextField / ValueBox 的契约一致）；需要紧凑内联药丸时显式设 false。
+    // 注意：必须把布局绑定到本属性上。此前这里写死为 true，
+    // 调用方的 Layout.preferredWidth 会被静默覆盖 —— 排序框 116 被拉成 389、输出格式 158 被拉满。
+    property bool fillWidth: true
     property string accessibleName: "模式选择"
     signal activated(var value)
 
@@ -35,7 +38,7 @@ Rectangle {
         else if (count === 3) avg = 36
         return avg * count + 4 + (count - 1) * 2
     }
-    Layout.fillWidth: true
+    Layout.fillWidth: root.fillWidth
     Layout.minimumWidth: 0
     implicitWidth: fillWidth ? 180 : __inlineWidth
     implicitHeight: Theme.segmentHeight

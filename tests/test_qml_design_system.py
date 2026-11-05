@@ -444,16 +444,40 @@ def test_field_controls_fill_the_flexible_column_by_default():
         for path in (QML_ROOT / "components").glob("*.qml")
     }
 
-    for name in ("AppTextArea.qml", "FontSelectBox.qml",
-                 "SegmentedControl.qml", "ValueBox.qml"):
+    for name in ("AppTextArea.qml", "FontSelectBox.qml", "ValueBox.qml"):
         assert "Layout.fillWidth: true" in component_sources[name]
         assert "import QtQuick.Layouts" in component_sources[name]
+    # SegmentedControl 仍默认填满所在列，但必须允许调用方关掉：
+    # 顶栏「网格/列表」和导出「PNG/JPG」是固定宽度，靠的是 fillWidth: false。
+    segmented = component_sources["SegmentedControl.qml"]
+    assert "property bool fillWidth: true" in segmented
+    assert "Layout.fillWidth: root.fillWidth" in segmented
+    assert "Layout.fillWidth: true" not in segmented
+    assert "import QtQuick.Layouts" in segmented
     for name in ("AppTextField.qml", "SelectBox.qml"):
         assert "property bool fullWidth: true" in component_sources[name]
         assert "Layout.fillWidth: fullWidth" in component_sources[name]
         assert "import QtQuick.Layouts" in component_sources[name]
     for name in ("FontSelectBox.qml", "SelectBox.qml", "SegmentedControl.qml"):
         assert "Layout.minimumWidth: 0" in component_sources[name]
+
+
+@pytest.mark.unit
+def test_fixed_width_controls_opt_out_of_stretching_explicitly():
+    """顶栏/导出行的控件宽度由内容决定，必须显式关掉填满。
+
+    回归背景：SelectBox 与 SegmentedControl 曾在根节点写死 `Layout.fillWidth: true`，
+    调用方的 Layout.preferredWidth 被静默忽略 —— 预设工作台排序框 116 被拉成 389，
+    「网格/列表」86 被拉成 291，批量导出的「299」输入框被挤到约 67px。
+    """
+    workbench = (QML_ROOT / "components" / "PresetWorkbench.qml").read_text(encoding="utf-8")
+    main_source = (QML_ROOT / "Main.qml").read_text(encoding="utf-8")
+
+    assert "fullWidth: false" in workbench
+    assert "fillWidth: false" in workbench
+    # 批量导出的格式切换是固定 158px，同排还有体积输入框，不能吃掉整行
+    format_block_start = main_source.index("id: batchFormatControl")
+    assert "fillWidth: false" in main_source[format_block_start - 120:format_block_start + 160]
 
 
 @pytest.mark.unit

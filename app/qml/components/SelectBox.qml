@@ -48,7 +48,7 @@ ComboBox {
         border.width: 1
         border.color: root.invalid
                       ? Theme.danger
-                      : (root.activeFocus || root.popup.visible ? Theme.focusRing : Theme.border)
+                      : (root.activeFocus || root.popup.visible ? Theme.focusRing : Theme.inputBorder)
 
         Behavior on color { ColorAnimation { duration: Theme.motionFast } }
         Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
