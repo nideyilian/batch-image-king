@@ -383,12 +383,17 @@ Rectangle {
                 // 主操作：一步打开为标签页。
                 // 这是卡片的默认用途——"点开就用"，不再需要先进检查器再点一次。
                 // 想先看详情再加标签页，用点卡片空白处选中后看右侧检查器。
+                //
+                // 反色只在悬停/选中时出现：一屏 5×3 张卡就是 15 个白底主按钮，
+                // 主按钮铺满屏幕就不再是"主"的（Eagle / Canva 同一张卡同一时刻只有一个强调块）。
+                // 注意不要改成"悬停才显示"——按钮常驻是上一轮刻意修过的：
+                // 藏起来时用户以为卡片没有操作。
                 CardAction {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 24
                     label: "打开"
                     iconName: AppIcons.folderOpen
-                    primary: true
+                    primary: card.hovered || card.selected
                     tooltip: "打开为标签页"
                     enabled: card.presetData && card.presetData.documentCount > 0
                     onClicked: card.loadRequested()

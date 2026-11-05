@@ -49,9 +49,30 @@ class WorkspaceViewMixin:
     @Slot(float, result=bool)
     def setZoomFactor(self, value: float) -> bool:
         value = round(max(0.1, min(10.0, float(value))), 3)
-        if self._document.view_settings.get("zoom_factor", 1.0) == value:
-            return True
-        self._document.view_settings["zoom_factor"] = value
+        settings = self._document.view_settings
+        # 用户主动改过缩放（含 Ctrl+0 重置为 100%）：此后切换/重开文档不再自动适合窗口。
+        # 必须写在 equal 早退之前——"当前就是 100%，用户按 Ctrl+0 表达实际像素意图"
+        # 同样是一次明确的手动设定。
+        settings["zoom_user_set"] = True
+        if settings.get("zoom_factor", 1.0) != value:
+            settings["zoom_factor"] = value
+        self.viewSettingsChanged.emit()
+        return True
+
+    @Slot(float, result=bool)
+    def applyAutoFitZoom(self, value: float) -> bool:
+        """打开文档时的首次自动适配缩放（适合窗口）。
+
+        与 :meth:`setZoomFactor` 分开，是为了把「程序替你缩」和「你自己缩」区分开：
+        前者不置 ``zoom_user_set``，所以窗口尺寸变化后再切回该文档仍可重新适配；
+        用户一旦自己缩放过，这个标记就会变成 True，自动适配不再抢他的视图。
+        """
+        value = round(max(0.1, min(10.0, float(value))), 3)
+        settings = self._document.view_settings
+        settings["zoom_factor"] = value
+        settings["offset_x"] = 0
+        settings["offset_y"] = 0
+        settings["zoom_user_set"] = False
         self.viewSettingsChanged.emit()
         return True
 

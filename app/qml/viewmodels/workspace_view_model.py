@@ -212,6 +212,11 @@ class WorkspaceViewModel(QObject, metaclass=_WorkspaceMixinsMeta):
     def zoomFactor(self) -> float:
         return float(self._document.view_settings.get("zoom_factor", 1.0))
 
+    @Property(bool, notify=viewSettingsChanged)
+    def zoomUserSet(self) -> bool:
+        """用户是否手动设置过缩放 —— 决定打开文档时还能不能自动适合窗口。"""
+        return bool(self._document.view_settings.get("zoom_user_set", False))
+
 
     @Property(int, notify=viewSettingsChanged)
     def viewOffsetX(self) -> int:

@@ -603,6 +603,20 @@ ApplicationWindow {
 
     Connections {
         target: workspaceSessions
+
+        // 打开 / 切换 / 新建文档后自动适合窗口。
+        // 判据（缺一不可）：
+        //   1) 缩放仍是默认 100% —— 用户手动缩放过就尊重他的视图；
+        //   2) fitScale 在 (0.1, 0.98) —— 装得下就保持 100%，避免把小图放大到模糊；
+        //   3) 画布尺寸已就绪 —— callLater 后布局才完成，width/height 为 0 时 fitScale 无意义。
+        // 切换 / 新建文档后重新尝试自动适合窗口。
+        // 必须延后一拍：activeIndexChanged 是在 workspace.activateDocument() 之前发出的，
+        // 此刻 canvasWidth/Height 还是上一份文档的尺寸。
+        function onActiveIndexChanged() {
+            canvasWorkspace.pendingAutoFit = true
+            canvasWorkspace.requestAutoFit()
+        }
+
         function onCloseConfirmationRequested(index, title) {
             pendingCloseTitle = title
             closeConfirmDialog.open()
@@ -5056,6 +5070,19 @@ ApplicationWindow {
                     model: workspaceSessions
                     currentIndex: workspaceSessions.activeIndex
 
+                    // 「新建文档 +」必须紧跟最后一个标签：原先它是 RowLayout 里 ListView 之后的兄弟项，
+                    // 被 fillWidth 顶到标签栏最右端，单个标签时中间隔着整条空白，鼠标行程 800+ px。
+                    footer: IconButton {
+                        iconName: AppIcons.add
+                        tooltip: "新建文档"
+                        buttonSize: 36
+                        width: 40
+                        height: 36
+                        y: 0
+                        visible: window.hasOpenDocument
+                        onClicked: window.openNewCanvasDialog()
+                    }
+
                     delegate: Rectangle {
                         id: documentTab
                         required property int index
@@ -5131,15 +5158,6 @@ ApplicationWindow {
                         }
                     }
                 }
-
-                IconButton {
-                    iconName: AppIcons.add
-                    tooltip: "新建文档"
-                    buttonSize: 36
-                    Layout.preferredWidth: 40
-                    visible: window.hasOpenDocument
-                    onClicked: window.openNewCanvasDialog()
-                }
             }
 
             Divider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom }
@@ -5169,18 +5187,8 @@ ApplicationWindow {
                     ToolRailButton { toolIndex: 1; iconName: AppIcons.hand; label: "抓手工具 (H)"; enabled: window.hasOpenDocument }
                 }
 
-                Column {
-                    anchors.bottom: parent.bottom
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottomMargin: 10
-                    spacing: 6
-
-                    Rectangle {
-                        width: 26; height: 26; radius: 4; color: Theme.swatchSurface; border.width: 1; border.color: Theme.borderStrong
-                        Rectangle { width: 15; height: 15; anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 3; color: Theme.accent; border.width: 1; border.color: Theme.swatchAccentBorder }
-                        Rectangle { width: 15; height: 15; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 3; color: Theme.swatchPaper; border.width: 1; border.color: Theme.borderStrong }
-                    }
-                }
+                // 原先这里画了 PS 风格的「前/背景色」双色块，但整块没有任何 MouseArea，
+                // 点击毫无反应，而画布填充色根本不走这个入口 —— 已移除，避免把老用户引到死路上。
 
                 Divider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right }
             }
@@ -5223,6 +5231,36 @@ ApplicationWindow {
                         model: layerModel
                         currentIndex: -1
                         boundsBehavior: Flickable.StopAtBounds
+
+                        // 空态：空白文档时这里是一整块纯黑，底部 6 个按钮全禁用，
+                        // 用户看不到「下一步做什么」。给一个可直接点的入口（PS 的图层面板同理）。
+                        header: Item {
+                            width: layerList.width
+                            height: visible ? layerList.height : 0
+                            visible: layerList.count === 0
+
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 8
+
+                                AppIcon {
+                                    x: (parent.width - width) / 2
+                                    iconName: AppIcons.layers
+                                    iconSize: 24
+                                    iconColor: Theme.textMuted
+                                }
+                                BodyLabel {
+                                    x: (parent.width - width) / 2
+                                    text: "暂无图层"
+                                    color: Theme.textSecondary
+                                }
+                                TinyLabel {
+                                    x: (parent.width - width) / 2
+                                    text: "拖入图片，或按 Shift+Ctrl+N 新建"
+                                    color: Theme.textMuted
+                                }
+                            }
+                        }
 
                         delegate: Rectangle {
                             id: layerDelegate
@@ -5475,6 +5513,51 @@ ApplicationWindow {
                     (height - 54) / safeCanvasHeight,
                     (width - 60) / safeCanvasWidth
                 )
+
+                // —— 打开文档时自动适合窗口（Photoshop「打开时缩放到适合窗口」/ Figma 打开即自适应）
+                // 启动时 pendingAutoFit 为 true：--demo / 直接双击文件这类路径不会触发
+                // activeIndexChanged（文档在 QML 起来之前就已在会话里），只能靠布局完成后的尺寸变化兜底。
+                //
+                // 为什么要防抖：窗口创建时会连续经历「QML 默认尺寸 → 命令行/系统给的真实尺寸」，
+                // 第一次 onWidthChanged 就结算会按错误的宽度定下缩放（实测 1180 窗口算成 1440 的 54%，
+                // 画布右侧与底部被裁掉）。等尺寸稳定 120ms 再算。
+                property bool pendingAutoFit: true
+                function requestAutoFit() {
+                    if (!pendingAutoFit)
+                        return
+                    autoFitTimer.restart()
+                }
+                function tryAutoFit() {
+                    if (!pendingAutoFit)
+                        return
+                    if (!window.hasOpenDocument)
+                        return
+                    if (width < 8 || height < 8)
+                        return
+                    if (safeCanvasWidth <= 1 || safeCanvasHeight <= 1)
+                        return
+                    pendingAutoFit = false
+                    // 用户手动缩放过（任何一次 Ctrl+0 / 滚轮 / 滑杆）就尊重他的视图，不要再抢
+                    if (workspace.zoomUserSet)
+                        return
+                    const fit = fitScale
+                    // 装得下就保持 100%，避免把小图放大到模糊
+                    if (!isFinite(fit) || fit >= 0.98)
+                        return
+                    if (Math.abs(workspace.zoomFactor - fit) < 0.001)
+                        return
+                    workspace.applyAutoFitZoom(Math.max(0.1, fit))
+                }
+                onWidthChanged: requestAutoFit()
+                onHeightChanged: requestAutoFit()
+                Component.onCompleted: requestAutoFit()
+
+                Timer {
+                    id: autoFitTimer
+                    interval: 120
+                    repeat: false
+                    onTriggered: canvasWorkspace.tryAutoFit()
+                }
                 property real actualScale: workspace.zoomFactor
                 property int rulerSize: 22
                 property bool transformActive: false
@@ -7175,8 +7258,14 @@ ApplicationWindow {
                             anchors.leftMargin: 14
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 3
-                            Text { text: activeLayerName; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                            TinyLabel { text: selectedLayer >= 0 ? workspace.selectedLayerType + "图层  ·  #" + (selectedLayer + 1) : "图层"; height: 15 }
+                            // 无选中图层时标题写「属性」而不是「未选择图层」：
+                            // 后者会和下方空态的「无选中图层」把同一件事说两遍。
+                            Text { text: selectedLayer >= 0 ? activeLayerName : "属性"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeMd; font.weight: Font.DemiBold }
+                            TinyLabel {
+                                visible: selectedLayer >= 0
+                                text: workspace.selectedLayerType + "图层  ·  #" + (selectedLayer + 1)
+                                height: 15
+                            }
                         }
 
                     }
@@ -7185,6 +7274,8 @@ ApplicationWindow {
 
                     HermesPageTabs {
                         id: inspectorTabs
+                        // 没有选中图层时两个页签都是空的，留着只会让人以为内容没加载出来
+                        visible: selectedLayer >= 0
                         Layout.fillWidth: true
                         items: ["基本参数", "更多参数"]
                         currentIndex: inspectorTab
@@ -9306,9 +9397,10 @@ ApplicationWindow {
 
                         Column {
                             anchors.centerIn: parent
-                            spacing: 8
-                            AppIcon { anchors.horizontalCenter: parent.horizontalCenter; iconName: AppIcons.layers; iconSize: 22; iconColor: Theme.textMuted }
-                            BodyLabel { text: "无选中图层"; color: Theme.textMuted }
+                            spacing: 6
+                            AppIcon { x: (parent.width - width) / 2; iconName: AppIcons.layers; iconSize: 22; iconColor: Theme.textMuted }
+                            BodyLabel { x: (parent.width - width) / 2; text: "无选中图层"; color: Theme.textSecondary }
+                            TinyLabel { x: (parent.width - width) / 2; text: "在左侧选择一个图层"; color: Theme.textMuted }
                         }
                     }
                 }

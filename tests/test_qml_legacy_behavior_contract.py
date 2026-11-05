@@ -191,3 +191,33 @@ def test_closing_last_tab_does_not_insert_an_unrequested_document():
     assert sessions.requestClose(0) is True
     assert sessions.count == 0
     assert sessions.activeIndex == -1
+
+
+@pytest.mark.unit
+def test_auto_fit_zoom_stays_distinguishable_from_user_zoom():
+    """打开文档自动适合窗口，不能覆盖用户自己设定过的视图。
+
+    判据是 view_settings 里的 ``zoom_user_set``：
+    - 程序自动适配置 False（下次窗口变化还能重新适配）；
+    - 用户任何一次手动缩放置 True（含 Ctrl+0 把缩放重置回 100%）。
+    后者最关键：如果只在「值发生变化」时才置标记，用户按 Ctrl+0 回到 100%
+    会被当成「从没缩放过」，下次切回该标签又被打回适合窗口。
+    """
+    workspace = _workspace()
+
+    assert workspace.zoomFactor == pytest.approx(1.0)
+    assert workspace.zoomUserSet is False
+
+    workspace.applyAutoFitZoom(0.42)
+    assert workspace.zoomFactor == pytest.approx(0.42)
+    assert (workspace.viewOffsetX, workspace.viewOffsetY) == (0, 0)
+    assert workspace.zoomUserSet is False
+
+    # 值本来就是 1.0 时按 Ctrl+0：仍必须记为「用户设定过」
+    workspace.applyAutoFitZoom(0.42)
+    workspace.setZoomFactor(1.0)
+    assert workspace.zoomFactor == pytest.approx(1.0)
+    assert workspace.zoomUserSet is True
+
+    workspace.setZoomFactor(2.2)
+    assert workspace.zoomUserSet is True
