@@ -28,7 +28,7 @@ Rectangle {
                ? Theme.textDisabled
                : (compactButton.active ? Theme.accent : Theme.textSecondary)
         font.family: Theme.bodyFont
-        font.pixelSize: 11
+        font.pixelSize: Theme.fontSizeXs
         font.weight: Font.DemiBold
     }
     MouseArea {

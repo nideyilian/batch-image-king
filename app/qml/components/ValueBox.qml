@@ -49,7 +49,7 @@ Rectangle {
         selectionColor: Theme.selectionBackground
         selectedTextColor: Theme.selectionForeground
         font.family: root.mono ? Theme.dataFont : Theme.bodyFont
-        font.pixelSize: 12
+        font.pixelSize: Theme.fontSizeSm
         readOnly: !root.editable
         selectByMouse: true
         verticalAlignment: TextInput.AlignVCenter
@@ -87,7 +87,7 @@ Rectangle {
         visible: text.length > 0
         color: root.enabled ? Theme.textMuted : Theme.textDisabled
         font.family: Theme.bodyFont
-        font.pixelSize: 10
+        font.pixelSize: Theme.fontSize2Xs
     }
 
     Accessible.name: accessibleName.length > 0

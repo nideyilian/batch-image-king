@@ -253,7 +253,7 @@ Rectangle {
         selectedTextColor: Theme.selectionForeground
         font.family: root.value || Theme.bodyFont
         font.styleName: root.face || "Regular"
-        font.pixelSize: 11
+        font.pixelSize: Theme.fontSizeXs
         verticalAlignment: TextInput.AlignVCenter
         selectByMouse: true
         clip: true

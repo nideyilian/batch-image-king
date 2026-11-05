@@ -6,6 +6,6 @@ Text {
     property bool hovered: false
     color: hovered ? Theme.textPrimary : Theme.textSecondary
     font.family: Theme.bodyFont
-    font.pixelSize: 12
+    font.pixelSize: Theme.fontSizeSm
     verticalAlignment: Text.AlignVCenter
 }

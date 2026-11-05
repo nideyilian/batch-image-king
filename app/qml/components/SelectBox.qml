@@ -66,7 +66,7 @@ ComboBox {
             text: modelData.label
             color: root.currentIndex === index ? Theme.textPrimary : Theme.textSecondary
             font.family: Theme.bodyFont
-            font.pixelSize: 11
+            font.pixelSize: Theme.fontSizeXs
             font.weight: root.currentIndex === index ? Font.DemiBold : Font.Normal
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight

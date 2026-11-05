@@ -81,7 +81,7 @@ Rectangle {
                     text: tab.tabLabel
                     color: tab.active ? Theme.textPrimary : Theme.textMuted
                     font.family: Theme.bodyFont
-                    font.pixelSize: 13
+                    font.pixelSize: Theme.fontSizeMd
                     font.weight: tab.active ? Font.DemiBold : Font.Normal
                 }
 

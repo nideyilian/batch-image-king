@@ -81,7 +81,7 @@ Rectangle {
                 text: row.presetData ? row.presetData.name : ""
                 color: Theme.textPrimary
                 font.family: Theme.bodyFont
-                font.pixelSize: 12
+                font.pixelSize: Theme.fontSizeSm
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }

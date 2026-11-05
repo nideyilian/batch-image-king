@@ -27,7 +27,7 @@ Item {
                 text: root.index
                 color: Theme.textMuted
                 font.family: Theme.dataFont
-                font.pixelSize: 10
+                font.pixelSize: Theme.fontSize2Xs
                 Layout.alignment: Qt.AlignVCenter
             }
 
@@ -36,7 +36,7 @@ Item {
                 text: root.eyebrow
                 color: Theme.textMuted
                 font.family: Theme.dataFont
-                font.pixelSize: 10
+                font.pixelSize: Theme.fontSize2Xs
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
             }
@@ -47,7 +47,7 @@ Item {
             text: root.title
             color: Theme.textPrimary
             font.family: Theme.displayFont
-            font.pixelSize: 15
+            font.pixelSize: Theme.fontSizeLg
             font.weight: Font.DemiBold
             Layout.fillWidth: true
             elide: Text.ElideRight
@@ -58,7 +58,7 @@ Item {
             text: root.detail
             color: Theme.textMuted
             font.family: Theme.bodyFont
-            font.pixelSize: 11
+            font.pixelSize: Theme.fontSizeXs
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }

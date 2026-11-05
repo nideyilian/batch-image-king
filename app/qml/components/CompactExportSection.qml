@@ -46,13 +46,13 @@ Item {
                 BodyLabel {
                     text: compactSection.title
                     color: Theme.textPrimary
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.fontSizeXs
                     font.weight: Font.DemiBold
                 }
                 TinyLabel {
                     width: parent.width
                     text: compactSection.detail
-                    font.pixelSize: 9
+                    font.pixelSize: Theme.fontSize2Xs
                     elide: Text.ElideRight
                 }
             }

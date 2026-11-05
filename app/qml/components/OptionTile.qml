@@ -73,7 +73,7 @@ Rectangle {
                    ? Theme.textDisabled
                    : (root.selected ? Theme.textSecondary : Theme.textMuted)
             font.family: Theme.bodyFont
-            font.pixelSize: 10
+            font.pixelSize: Theme.fontSize2Xs
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight

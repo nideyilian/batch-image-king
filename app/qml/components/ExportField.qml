@@ -9,6 +9,6 @@ AppTextField {
 
     implicitHeight: Theme.comfortableControlHeight
     placeholderText: placeholder
-    font.pixelSize: 12
+    font.pixelSize: Theme.fontSizeSm
     onEditingFinished: exportField.committed(text)
 }

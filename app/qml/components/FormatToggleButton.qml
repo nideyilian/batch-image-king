@@ -28,7 +28,7 @@ Rectangle {
                ? Theme.textDisabled
                : (formatButton.active ? Theme.accent : Theme.textSecondary)
         font.family: Theme.bodyFont
-        font.pixelSize: 14
+        font.pixelSize: Theme.fontSizeLg
         font.weight: formatButton.symbol === "B" ? Font.Bold : Font.Normal
         font.italic: formatButton.italicSymbol
     }

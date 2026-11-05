@@ -36,6 +36,7 @@ Rectangle {
                 text: root.eyebrow
                 color: Theme.textMuted
                 font.family: Theme.dataFont
+                // 9px 只给角标/计数用（低于档位是有意的：它不承载阅读任务）
                 font.pixelSize: 9
                 font.weight: Font.DemiBold
             }
@@ -44,7 +45,7 @@ Rectangle {
                 text: root.title
                 color: Theme.textPrimary
                 font.family: Theme.displayFont
-                font.pixelSize: 13
+                font.pixelSize: Theme.fontSizeMd
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
                 Layout.fillWidth: true
@@ -55,7 +56,7 @@ Rectangle {
                 text: root.detail
                 color: Theme.textMuted
                 font.family: Theme.bodyFont
-                font.pixelSize: 10
+                font.pixelSize: Theme.fontSize2Xs
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }

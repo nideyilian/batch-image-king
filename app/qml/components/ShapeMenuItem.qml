@@ -14,7 +14,7 @@ MenuItem {
                ? Theme.textDisabled
                : (shapeMenuItem.highlighted ? Theme.textPrimary : Theme.textSecondary)
         font.family: Theme.bodyFont
-        font.pixelSize: 11
+        font.pixelSize: Theme.fontSizeXs
         verticalAlignment: Text.AlignVCenter
     }
     background: Rectangle {

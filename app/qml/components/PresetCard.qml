@@ -200,6 +200,7 @@ Rectangle {
                             text: card.presetData ? card.presetData.documentCount + " 页" : ""
                             color: Theme.textPrimary
                             font.family: Theme.dataFont
+                            // 9px 只给角标/计数用（低于档位是有意的：它不承载阅读任务）
                             font.pixelSize: 9
                         }
                     }
@@ -242,6 +243,8 @@ Rectangle {
                                 text: "+" + (card.pageThumbs.length - 6)
                                 color: Qt.rgba(1, 1, 1, 0.8)
                                 font.family: Theme.dataFont
+                                // 8px 只给「+N」这类计数角标：它是符号不是可读文字，
+                                // 抬到 10 会挤爆 16px 高的小药丸，而且没有信息损失。
                                 font.pixelSize: 8
                             }
                         }
@@ -284,7 +287,7 @@ Rectangle {
                           : ""
                     color: "#ffffff"
                     font.family: Theme.bodyFont
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.fontSize2Xs
                 }
             }
 
@@ -309,7 +312,7 @@ Rectangle {
                 text: card.presetData ? card.presetData.name : ""
                 color: Theme.textPrimary
                 font.family: Theme.bodyFont
-                font.pixelSize: 12
+                font.pixelSize: Theme.fontSizeSm
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
@@ -363,7 +366,7 @@ Rectangle {
                         text: card.presetData ? card.presetData.category : ""
                         color: Theme.textMuted
                         font.family: Theme.bodyFont
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.fontSize2Xs
                     }
                 }
             }
@@ -494,7 +497,7 @@ Rectangle {
                     text: action.label
                     color: action.primary ? Theme.accentForeground : Theme.textSecondary
                     font.family: Theme.bodyFont
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.fontSize2Xs
                     font.weight: Font.DemiBold
                 }
             }

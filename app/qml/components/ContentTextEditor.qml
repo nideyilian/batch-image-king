@@ -53,7 +53,7 @@ Rectangle {
             selectionColor: Theme.selectionBackground
             selectedTextColor: Theme.selectionForeground
             font.family: Theme.bodyFont
-            font.pixelSize: 12
+            font.pixelSize: Theme.fontSizeSm
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             readOnly: !textEditorRoot.enabled

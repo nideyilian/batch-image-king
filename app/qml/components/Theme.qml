@@ -91,11 +91,16 @@ QtObject {
     readonly property int space4: 16
     readonly property int space5: 20
     readonly property int space6: 24
+    // 字号档位（桌面高密度工具口径，见 DESIGN.md「字号」）：
+    //   2Xs 10 → 角标/后缀/次要说明；Xs 11 → 正文与标签主力；Sm 12 → 强调正文；
+    //   Md 12.5 → 面板标题；Lg 14 → 区块标题；Xl 16 → 对话框与抽屉标题。
+    // Figma 编辑器同样把 UI 文本压在 11–13px（其令牌 xs=11 / sm=13），桌面工具不必套 Web 的 12px 正文下限。
     readonly property int fontSize2Xs: 10
     readonly property int fontSizeXs: 11
     readonly property int fontSizeSm: 12
     readonly property real fontSizeMd: 12.5
     readonly property int fontSizeLg: 14
+    readonly property int fontSizeXl: 16
 
     readonly property int buttonHeightXs: 24
     readonly property int buttonHeightSm: 28
@@ -156,9 +161,10 @@ QtObject {
     readonly property int inspectorWPair: 72
     readonly property int inspectorWSliderVB: 56
     readonly property int inspectorWSwatch: 160
-    readonly property int inspectorWSeg2: 160
-    readonly property int inspectorWSeg3: 160
-    readonly property int inspectorWSeg4: 160
+    // 检查器里的分段控件（SegmentedControl 与手写模式行）一律满宽：同一列还有输入框，
+    // 满宽才能和输入框对齐。想固定宽度必须同时设 `fillWidth: false`，
+    // 只写 Layout.preferredWidth 会被组件内部的 fillWidth 覆盖
+    // （曾经有 9 处这样的死声明，2026-11-05 已删/改为满宽）。
     readonly property int inspectorWAlign: 160
     readonly property int inspectorWBind: 160
 }

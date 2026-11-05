@@ -44,7 +44,7 @@ Rectangle {
                    ? Theme.textDisabled
                    : (root.active ? Theme.accentForeground : Theme.textMuted)
             font.family: Theme.dataFont
-            font.pixelSize: 11
+            font.pixelSize: Theme.fontSizeXs
         }
 
         AppIcon {
@@ -62,7 +62,7 @@ Rectangle {
                    ? Theme.textDisabled
                    : (root.active ? Theme.accentForeground : Theme.textPrimary)
             font.family: Theme.bodyFont
-            font.pixelSize: 12
+            font.pixelSize: Theme.fontSizeSm
             font.weight: root.active ? Font.DemiBold : Font.Normal
             // 不设 Layout.fillWidth：宽度由文案决定，避免与 implicitWidth 形成绑定环。
             elide: Text.ElideNone
@@ -75,7 +75,7 @@ Rectangle {
                    ? Theme.textDisabled
                    : (root.active ? Theme.accentForeground : Theme.textMuted)
             font.family: Theme.dataFont
-            font.pixelSize: 11
+            font.pixelSize: Theme.fontSizeXs
         }
     }
 

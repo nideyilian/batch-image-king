@@ -492,7 +492,7 @@ Item {
                         text: "批图王"
                         color: Theme.textPrimary
                         font.family: Theme.displayFont
-                        font.pixelSize: 15
+                        font.pixelSize: Theme.fontSizeLg
                         font.weight: Font.DemiBold
                     }
                 }
@@ -507,7 +507,7 @@ Item {
                     text: "预设工作台"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 15
+                    font.pixelSize: Theme.fontSizeLg
                     font.weight: Font.DemiBold
                 }
 
@@ -1043,7 +1043,7 @@ Item {
                             text: "预设详情"
                             color: Theme.textPrimary
                             font.family: Theme.displayFont
-                            font.pixelSize: 14
+                            font.pixelSize: Theme.fontSizeLg
                             font.weight: Font.DemiBold
                         }
                         IconButton {
@@ -1251,7 +1251,7 @@ Item {
                                         text: modelData.name
                                         color: current ? Theme.textPrimary : Theme.textMuted
                                         font.family: Theme.bodyFont
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.fontSize2Xs
                                     }
                                     MouseArea {
                                         id: chipMouse
@@ -1331,7 +1331,7 @@ Item {
                                         text: "清空全部"
                                         color: enabled ? Theme.textSecondary : Theme.textDisabled
                                         font.family: Theme.bodyFont
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.fontSize2Xs
                                     }
                                 }
                                 MouseArea {
@@ -1437,6 +1437,7 @@ Item {
                                             text: String(modelData.index + 1)
                                             color: modelData.isCover ? Theme.accent : Theme.textMuted
                                             font.family: Theme.bodyFont
+                                            // 9px 只给角标/计数用（低于档位是有意的：它不承载阅读任务）
                                             font.pixelSize: 9
                                         }
                                     }
@@ -1448,7 +1449,7 @@ Item {
                                         text: modelData.title
                                         color: Theme.textPrimary
                                         font.family: Theme.bodyFont
-                                        font.pixelSize: 11
+                                        font.pixelSize: Theme.fontSizeXs
                                         elide: Text.ElideRight
                                         maximumLineCount: 1
                                         ToolTip.delay: 600
@@ -1590,7 +1591,7 @@ Item {
                                         text: "第 " + (modelData.index + 1) + " 页"
                                         color: current ? Theme.accentForeground : Theme.textMuted
                                         font.family: Theme.bodyFont
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.fontSize2Xs
                                     }
                                     MouseArea {
                                         id: coverMouse
@@ -2208,7 +2209,7 @@ Item {
                 text: undoToast.message
                 color: Theme.textPrimary
                 font.family: Theme.bodyFont
-                font.pixelSize: 11
+                font.pixelSize: Theme.fontSizeXs
             }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
@@ -2223,7 +2224,7 @@ Item {
                     text: "撤销"
                     color: Theme.accent
                     font.family: Theme.bodyFont
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.fontSizeXs
                     font.weight: Font.DemiBold
                 }
                 MouseArea {
@@ -2318,7 +2319,7 @@ Item {
         text: label
         color: Theme.textMuted
         font.family: Theme.dataFont
-        font.pixelSize: 10
+        font.pixelSize: Theme.fontSize2Xs
         font.weight: Font.DemiBold
         font.letterSpacing: 0.6
     }
@@ -2372,7 +2373,7 @@ Item {
                 text: navRow.label
                 color: navRow.active ? Theme.textPrimary : Theme.textSecondary
                 font.family: Theme.bodyFont
-                font.pixelSize: 12
+                font.pixelSize: Theme.fontSizeSm
                 font.weight: navRow.active ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
             }
@@ -2383,7 +2384,7 @@ Item {
                 text: navRow.count
                 color: Theme.textMuted
                 font.family: Theme.dataFont
-                font.pixelSize: 10
+                font.pixelSize: Theme.fontSize2Xs
                 // 必须显式给宽度：RowLayout 会优先压缩没有宽度约束的子项，
                 // 否则计数会被 fillWidth 的标签挤成 "1"。
                 Layout.preferredWidth: 22

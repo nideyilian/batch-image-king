@@ -5,6 +5,6 @@ import QtQuick.Layouts
 Text {
     color: Theme.textMuted
     font.family: Theme.bodyFont
-    font.pixelSize: 10
+    font.pixelSize: Theme.fontSize2Xs
     verticalAlignment: Text.AlignVCenter
 }

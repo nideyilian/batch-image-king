@@ -795,7 +795,7 @@ ApplicationWindow {
                     text: "新建画布"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 16
+                    font.pixelSize: Theme.fontSizeXl
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -965,7 +965,7 @@ ApplicationWindow {
                         text: "修改画布尺寸"
                         color: Theme.textPrimary
                         font.family: Theme.displayFont
-                        font.pixelSize: 16
+                        font.pixelSize: Theme.fontSizeXl
                         font.weight: Font.DemiBold
                     }
                     TinyLabel { text: "当前 " + workspace.canvasWidth + " x " + workspace.canvasHeight + " px" }
@@ -1114,7 +1114,7 @@ ApplicationWindow {
                     text: "重命名标签页"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 16
+                    font.pixelSize: Theme.fontSizeXl
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -1209,7 +1209,7 @@ ApplicationWindow {
                     text: "添加文字图层"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 16
+                    font.pixelSize: Theme.fontSizeXl
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -1268,7 +1268,7 @@ ApplicationWindow {
                 selectionColor: Theme.selectionBackground
                 selectedTextColor: Theme.selectionForeground
                 font.family: Theme.bodyFont
-                font.pixelSize: 12
+                font.pixelSize: Theme.fontSizeSm
                 wrapMode: TextEdit.Wrap
                 selectByMouse: true
                 padding: 10
@@ -1416,7 +1416,7 @@ ApplicationWindow {
                     text: "添加异形图层"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 16
+                    font.pixelSize: Theme.fontSizeXl
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -1629,7 +1629,7 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.margins: 20
             spacing: 14
-            Text { text: "删除项目预设？"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 16; font.weight: Font.DemiBold }
+            Text { text: "删除项目预设？"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold }
             BodyLabel { text: "“" + presetDeleteConfirm.presetName + "”将从本机永久移除。"; color: Theme.textSecondary; Layout.fillWidth: true; wrapMode: Text.Wrap }
             RowLayout {
                 Layout.fillWidth: true
@@ -1714,7 +1714,7 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "项目预设"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 17; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                Text { text: "项目预设"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold; Layout.fillWidth: true }
                 TinyLabel { text: projectPresets.count + " 项" }
                 IconButton { iconName: AppIcons.folderInput; tooltip: "导入预设"; buttonSize: 32; enabled: !workspace.operationsBlocked; onClicked: projectPresetImportDialog.open() }
                 IconButton { iconName: AppIcons.folderOutput; tooltip: "导出全部预设"; buttonSize: 32; enabled: projectPresets.count > 0; onClicked: projectPresetExportAllDialog.open() }
@@ -1909,7 +1909,7 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "数据关系"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 17; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                Text { text: "数据关系"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold; Layout.fillWidth: true }
                 IconButton { iconName: AppIcons.close; tooltip: "关闭"; buttonSize: 30; onClicked: dataRelationsDrawer.close() }
             }
             SegmentedControl {
@@ -2215,7 +2215,7 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "画布预设"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 17; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                Text { text: "画布预设"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold; Layout.fillWidth: true }
                 IconButton { iconName: AppIcons.close; tooltip: "关闭"; buttonSize: 30; onClicked: canvasPresetDrawer.close() }
             }
             TinyLabel { text: "当前画布  " + workspace.canvasWidth + " x " + workspace.canvasHeight }
@@ -2378,7 +2378,7 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.margins: 20
             spacing: 14
-            Text { text: "删除画布预设？"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 16; font.weight: Font.DemiBold }
+            Text { text: "删除画布预设？"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold }
             BodyLabel { text: "“" + canvasPresetDeleteConfirm.presetName + "”将从本机移除，已用该尺寸建好的画布不受影响。"; color: Theme.textSecondary; Layout.fillWidth: true; wrapMode: Text.Wrap }
             RowLayout {
                 Layout.fillWidth: true
@@ -2433,7 +2433,7 @@ ApplicationWindow {
                 text: "保存对文档的更改？"
                 color: Theme.textPrimary
                 font.family: Theme.displayFont
-                font.pixelSize: 16
+                font.pixelSize: Theme.fontSizeXl
                 font.weight: Font.DemiBold
             }
             Text {
@@ -2441,7 +2441,7 @@ ApplicationWindow {
                 text: pendingCloseTitle
                 color: Theme.textSecondary
                 font.family: Theme.bodyFont
-                font.pixelSize: 12
+                font.pixelSize: Theme.fontSizeSm
                 elide: Text.ElideMiddle
             }
             RowLayout {
@@ -2665,7 +2665,7 @@ ApplicationWindow {
                     text: "检查更新"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 16
+                    font.pixelSize: Theme.fontSizeXl
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -2768,7 +2768,7 @@ ApplicationWindow {
                             text: updateManager.releaseNotes
                             color: Theme.textSecondary
                             font.family: Theme.bodyFont
-                            font.pixelSize: 12
+                            font.pixelSize: Theme.fontSizeSm
                             wrapMode: Text.Wrap
                         }
                     }
@@ -2865,7 +2865,7 @@ ApplicationWindow {
                     text: "关于批图王"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 16
+                    font.pixelSize: Theme.fontSizeXl
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -2874,6 +2874,7 @@ ApplicationWindow {
 
             Divider { Layout.fillWidth: true }
 
+            // 「关于」里的品牌字：全项目唯一一处 20px，属于插画式标题而非 UI 层级，故留裸值
             BodyLabel { text: "批图王"; color: Theme.textPrimary; font.pixelSize: 20; font.weight: Font.DemiBold }
             BodyLabel { text: "版本 v" + updateManager.currentVersion; color: Theme.textSecondary }
             BodyLabel { text: "图像批量合成与批量导出工具"; color: Theme.textMuted }
@@ -3169,7 +3170,7 @@ ApplicationWindow {
                         text: effectColorDialog.title
                         color: Theme.textPrimary
                         font.family: Theme.displayFont
-                        font.pixelSize: 16
+                        font.pixelSize: Theme.fontSizeXl
                         font.weight: Font.DemiBold
                         Layout.fillWidth: true
                     }
@@ -3537,7 +3538,7 @@ ApplicationWindow {
                     text: "编辑常用尺寸"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
-                    font.pixelSize: 16
+                    font.pixelSize: Theme.fontSizeXl
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -3584,7 +3585,7 @@ ApplicationWindow {
                 text: quickCanvasPresetDialog.errorMessage
                 color: Theme.danger
                 font.family: Theme.bodyFont
-                font.pixelSize: 11
+                font.pixelSize: Theme.fontSizeXs
                 elide: Text.ElideRight
             }
 
@@ -3684,7 +3685,7 @@ ApplicationWindow {
                 Column {
                     Layout.fillWidth: true
                     spacing: 1
-                    Text { text: "高级策略"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    Text { text: "高级策略"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold }
                     TinyLabel { text: "质量、性能、内存保护和异常终止条件" }
                 }
                 IconButton { iconName: AppIcons.close; tooltip: "关闭"; buttonSize: 30; onClicked: batchExportAdvancedDialog.close() }
@@ -3872,7 +3873,7 @@ ApplicationWindow {
                     Column {
                         Layout.fillWidth: true
                         spacing: 2
-                        Text { text: "批量导出"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 17; font.weight: Font.DemiBold }
+                        Text { text: "批量导出"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold }
                         TinyLabel { text: workspace.documentTitle; color: Theme.textMuted }
                     }
                     Rectangle {
@@ -3909,7 +3910,7 @@ ApplicationWindow {
                                 RowLayout {
                                     width: parent.width
                                     spacing: 6
-                                    BodyLabel { text: "输出目录"; color: Theme.textSecondary; font.pixelSize: 11 }
+                                    BodyLabel { text: "输出目录"; color: Theme.textSecondary; font.pixelSize: Theme.fontSizeXs }
                                     Item { Layout.fillWidth: true }
                                     TinyLabel {
                                         text: batchExport.useCurrentTimeForPath
@@ -3953,7 +3954,7 @@ ApplicationWindow {
                                     Layout.minimumWidth: 0
                                     Layout.alignment: Qt.AlignTop
                                     spacing: 4
-                                    BodyLabel { text: "生成数量"; color: Theme.textSecondary; font.pixelSize: 11 }
+                                    BodyLabel { text: "生成数量"; color: Theme.textSecondary; font.pixelSize: Theme.fontSizeXs }
                                     ExportField {
                                         width: parent.width
                                         height: 32
@@ -3969,7 +3970,7 @@ ApplicationWindow {
                                     Layout.minimumWidth: 0
                                     Layout.alignment: Qt.AlignTop
                                     spacing: 4
-                                    BodyLabel { text: "起始序号"; color: Theme.textSecondary; font.pixelSize: 11 }
+                                    BodyLabel { text: "起始序号"; color: Theme.textSecondary; font.pixelSize: Theme.fontSizeXs }
                                     ExportField {
                                         width: parent.width
                                         height: 32
@@ -3992,7 +3993,7 @@ ApplicationWindow {
                                 RowLayout {
                                     width: parent.width
                                     spacing: 6
-                                    BodyLabel { text: "添加日期"; Layout.preferredWidth: 58; font.pixelSize: 11 }
+                                    BodyLabel { text: "添加日期"; Layout.preferredWidth: 58; font.pixelSize: Theme.fontSizeXs }
                                     ToggleSwitch {
                                         accessibleName: "文件名添加当前日期"
                                         checked: batchExport.useDate
@@ -4014,7 +4015,7 @@ ApplicationWindow {
                                 RowLayout {
                                     width: parent.width
                                     spacing: 6
-                                    BodyLabel { text: "文件前缀"; Layout.preferredWidth: 58; font.pixelSize: 11 }
+                                    BodyLabel { text: "文件前缀"; Layout.preferredWidth: 58; font.pixelSize: Theme.fontSizeXs }
                                     ExportField {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 32
@@ -4026,7 +4027,7 @@ ApplicationWindow {
                                 RowLayout {
                                     width: parent.width
                                     spacing: 6
-                                    BodyLabel { text: "序号格式"; Layout.preferredWidth: 58; font.pixelSize: 11 }
+                                    BodyLabel { text: "序号格式"; Layout.preferredWidth: 58; font.pixelSize: Theme.fontSizeXs }
                                     SelectBox {
                                         Layout.fillWidth: false
                                         Layout.preferredHeight: 32
@@ -4145,7 +4146,7 @@ ApplicationWindow {
                                                 color: strategyOptionsRow.optionSelected(parent.modelData.value)
                                                        ? Theme.accent : Theme.textSecondary
                                                 font.family: Theme.bodyFont
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.fontSize2Xs
                                                 font.weight: strategyOptionsRow.optionSelected(parent.modelData.value)
                                                              ? Font.DemiBold : Font.Normal
                                             }
@@ -4216,7 +4217,7 @@ ApplicationWindow {
                                     BodyLabel {
                                         text: "限制图层"
                                         color: uniqueLayerPicker.enabled ? Theme.textSecondary : Theme.textDisabled
-                                        font.pixelSize: 11
+                                        font.pixelSize: Theme.fontSizeXs
                                     }
                                     TinyLabel {
                                         Layout.fillWidth: true
@@ -4347,7 +4348,7 @@ ApplicationWindow {
                                             anchors.centerIn: parent
                                             spacing: 6
                                             AppIcon { iconName: AppIcons.check; iconSize: 12; iconColor: Theme.accent }
-                                            BodyLabel { text: "完成"; color: Theme.textPrimary; font.pixelSize: 11 }
+                                            BodyLabel { text: "完成"; color: Theme.textPrimary; font.pixelSize: Theme.fontSizeXs }
                                         }
                                         MouseArea {
                                             id: uniqueLayerDoneMouse
@@ -4386,8 +4387,8 @@ ApplicationWindow {
                                 Column {
                                     Layout.fillWidth: true
                                     spacing: 0
-                                    BodyLabel { text: "高级策略"; color: Theme.textPrimary; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                    TinyLabel { text: "质量、性能与保护"; font.pixelSize: 9 }
+                                    BodyLabel { text: "高级策略"; color: Theme.textPrimary; font.pixelSize: Theme.fontSizeXs; font.weight: Font.DemiBold }
+                                    TinyLabel { text: "质量、性能与保护"; font.pixelSize: Theme.fontSize2Xs }
                                 }
                                 TinyLabel {
                                     text: (batchExport.qualityProfile === "quality" ? "高质量"
@@ -4443,7 +4444,7 @@ ApplicationWindow {
                             Column {
                                 Layout.fillWidth: true
                                 spacing: 0
-                                BodyLabel { text: batchExport.statusText; color: Theme.textPrimary; font.pixelSize: 11 }
+                                BodyLabel { text: batchExport.statusText; color: Theme.textPrimary; font.pixelSize: Theme.fontSizeXs }
                                 TinyLabel {
                                     width: parent.width
                                     text: batchExport.errorMessage.length > 0
@@ -4544,7 +4545,7 @@ ApplicationWindow {
                 Column {
                     Layout.fillWidth: true
                     spacing: 2
-                    Text { text: "多标签批量导出"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: 17; font.weight: Font.DemiBold }
+                    Text { text: "多标签批量导出"; color: Theme.textPrimary; font.family: Theme.displayFont; font.pixelSize: Theme.fontSizeXl; font.weight: Font.DemiBold }
                     TinyLabel { text: multiTabExport.selectedDocumentCount + " 个标签页  ·  " + multiTabExport.totalImages + " 张" }
                 }
                 IconButton { iconName: AppIcons.close; tooltip: "关闭"; buttonSize: 30; onClicked: multiTabExportDrawer.close() }
@@ -4763,7 +4764,7 @@ ApplicationWindow {
                             text: "批图王"
                             color: Theme.textPrimary
                             font.family: Theme.displayFont
-                            font.pixelSize: 16
+                            font.pixelSize: Theme.fontSizeXl
                             font.weight: Font.DemiBold
                         }
                     }
@@ -5114,7 +5115,7 @@ ApplicationWindow {
                                 text: documentTab.title
                                 color: documentTab.active ? Theme.textPrimary : Theme.textSecondary
                                 font.family: Theme.bodyFont
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.fontSizeXs
                                 font.weight: documentTab.active ? Font.DemiBold : Font.Normal
                                 elide: Text.ElideMiddle
                                 verticalAlignment: Text.AlignVCenter
@@ -5215,7 +5216,7 @@ ApplicationWindow {
                             text: "图层"
                             color: Theme.textPrimary
                             font.family: Theme.displayFont
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.fontSizeMd
                             font.weight: Font.DemiBold
                             Layout.fillWidth: true
                         }
@@ -5340,7 +5341,7 @@ ApplicationWindow {
                                 anchors.rightMargin: 6
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 3
-                                Text { width: parent.width; text: layerDelegate.name; color: layerDelegate.selected ? Theme.textPrimary : Theme.textSecondary; font.family: Theme.bodyFont; font.pixelSize: 11; font.weight: layerDelegate.selected ? Font.DemiBold : Font.Normal; elide: Text.ElideRight }
+                                Text { width: parent.width; text: layerDelegate.name; color: layerDelegate.selected ? Theme.textPrimary : Theme.textSecondary; font.family: Theme.bodyFont; font.pixelSize: Theme.fontSizeXs; font.weight: layerDelegate.selected ? Font.DemiBold : Font.Normal; elide: Text.ElideRight }
                                 TinyLabel { text: layerDelegate.typeName; color: Theme.textMuted; height: 15 }
                             }
 
@@ -6559,7 +6560,7 @@ ApplicationWindow {
                                     text: Math.round(canvasWorkspace.transientWidth) + " x " + Math.round(canvasWorkspace.transientHeight)
                                     color: Theme.textPrimary
                                     font.family: Theme.bodyFont
-                                    font.pixelSize: 10 / canvasWorkspace.actualScale
+                                    font.pixelSize: Theme.fontSize2Xs / canvasWorkspace.actualScale
                                 }
                             }
                         }
@@ -6832,6 +6833,7 @@ ApplicationWindow {
                                             text: "混"
                                             color: Theme.textPrimary
                                             font.family: Theme.bodyFont
+                                            // 9px 只给角标/计数用（低于档位是有意的：它不承载阅读任务）
                                             font.pixelSize: 9
                                             font.weight: Font.DemiBold
                                         }
@@ -7122,6 +7124,8 @@ ApplicationWindow {
                             text: "没有打开的文档"
                             color: Theme.textPrimary
                             font.family: Theme.displayFont
+                            // 空态页级标题：全项目仅此一处，不占常用档位，所以留裸值
+                            // （令牌档最大到 16，硬塞进去反而会让"档位"失真）。
                             font.pixelSize: 18
                             font.weight: Font.DemiBold
                         }
@@ -7573,7 +7577,7 @@ ApplicationWindow {
                                                 text: modelData.label
                                                 color: workspace.selectedShapeTypeId === modelData.value ? Theme.accent : Theme.textSecondary
                                                 font.family: Theme.bodyFont
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.fontSize2Xs
                                                 font.weight: Font.DemiBold
                                             }
                                             MouseArea {
@@ -7635,7 +7639,7 @@ ApplicationWindow {
                                                 text: modelData.label
                                                 color: workspace.selectedTrapezoidSlopeSide === modelData.value ? Theme.accent : Theme.textSecondary
                                                 font.family: Theme.bodyFont
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.fontSize2Xs
                                             }
                                             MouseArea {
                                                 anchors.fill: parent
@@ -7828,7 +7832,7 @@ ApplicationWindow {
                                                     text: parent.modelData.label
                                                     color: workspace.selectedTextBindingEnabled === parent.modelData.enabled ? Theme.accent : Theme.textSecondary
                                                     font.family: Theme.bodyFont
-                                                    font.pixelSize: 9
+                                                    font.pixelSize: Theme.fontSize2Xs
                                                     font.weight: Font.DemiBold
                                                 }
                                                 MouseArea {
@@ -7903,7 +7907,7 @@ ApplicationWindow {
                                     text: workspace.selectedTextFontWarning
                                     color: Theme.errorText
                                     font.family: Theme.bodyFont
-                                    font.pixelSize: 11
+                                    font.pixelSize: Theme.fontSizeXs
                                     wrapMode: Text.WordWrap
                                 }
                                 InspectorRow {
@@ -7959,7 +7963,7 @@ ApplicationWindow {
                                                            ? Theme.textDisabled
                                                            : (workspace.selectedTextAlignmentId === parent.modelData.value ? Theme.accent : Theme.textSecondary)
                                                     font.family: Theme.bodyFont
-                                                    font.pixelSize: 9
+                                                    font.pixelSize: Theme.fontSize2Xs
                                                     font.weight: Font.DemiBold
                                                 }
                                                 MouseArea {
@@ -7974,7 +7978,6 @@ ApplicationWindow {
                                         }
                                     }
                                     SegmentedControl {
-                                        Layout.preferredWidth: Theme.inspectorWSeg2
                                         accessibleName: "文字排列方向"
                                         options: [
                                             { label: "横", value: "horizontal" },
@@ -8013,7 +8016,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "文本框"
                                     SegmentedControl {
-                                        Layout.preferredWidth: Theme.inspectorWSeg2
                                         accessibleName: "文本框尺寸模式"
                                         options: [
                                             { label: "手动", value: "manual" },
@@ -8608,8 +8610,11 @@ ApplicationWindow {
 
                                 InspectorRow {
                                     label: "模式"
+                                    // 与「文字背景 / 文字阴影」的模式行保持一致：满宽。
+                                    // 这里曾经写 preferredWidth: 160，同一列的模式行一半宽一半满宽，
+                                    // 下面的「颜色」输入框又突然变宽，看起来像布局错位。
                                     Row {
-                                        Layout.preferredWidth: Theme.inspectorWSeg2
+                                        Layout.fillWidth: true
                                         height: Theme.compactControlHeight
                                         spacing: 2
                                         Repeater {
@@ -8637,7 +8642,7 @@ ApplicationWindow {
                                                            ? Theme.textDisabled
                                                            : (workspace.selectedTextFillModeId === parent.modelData.value ? Theme.accent : Theme.textSecondary)
                                                     font.family: Theme.bodyFont
-                                                    font.pixelSize: 9
+                                                    font.pixelSize: Theme.fontSize2Xs
                                                     font.weight: Font.DemiBold
                                                 }
                                                 MouseArea {
@@ -8750,7 +8755,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "模式"
                                     SegmentedControl {
-                                        Layout.preferredWidth: Theme.inspectorWSeg2
                                         accessibleName: "文字背景模式"
                                         options: [
                                             { label: "关", value: "off" },
@@ -8813,7 +8817,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "模式"
                                     SegmentedControl {
-                                        Layout.preferredWidth: Theme.inspectorWSeg2
                                         accessibleName: "文字阴影模式"
                                         options: [
                                             { label: "关", value: "off" },
@@ -8904,7 +8907,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "模式"
                                     SegmentedControl {
-                                        Layout.preferredWidth: Theme.inspectorWSeg2
                                         accessibleName: "文字发光模式"
                                         options: [
                                             { label: "关", value: "off" },
@@ -8978,7 +8980,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "模式"
                                     SegmentedControl {
-                                        Layout.preferredWidth: workspace.selectedSupportsAdvancedStroke ? Theme.inspectorWSeg4 : Theme.inspectorWSeg2
                                         accessibleName: "描边模式"
                                         options: workspace.selectedSupportsAdvancedStroke
                                             ? [
@@ -9126,7 +9127,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "模式"
                                     SegmentedControl {
-                                        Layout.preferredWidth: Theme.inspectorWSeg3
                                         accessibleName: "颜色叠加模式"
                                         options: [
                                             { label: "关闭", value: "none" },
@@ -9230,7 +9230,7 @@ ApplicationWindow {
                                                     text: modelData + "°"
                                                     color: Math.round(workspace.selectedGradientOverlayAngle) === modelData ? Theme.accent : Theme.textSecondary
                                                     font.family: Theme.bodyFont
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: Theme.fontSize2Xs
                                                     font.weight: Font.DemiBold
                                                 }
                                                 MouseArea {
@@ -9259,7 +9259,6 @@ ApplicationWindow {
                                     label: "模式"
                                     visible: workspace.selectedSupportsVectorCorners
                                     SegmentedControl {
-                                        Layout.preferredWidth: Theme.inspectorWSeg2
                                         accessibleName: "圆角编辑模式"
                                         options: [
                                             { label: "统一", value: "uniform" },
@@ -9316,7 +9315,7 @@ ApplicationWindow {
                                                            ? Theme.textDisabled
                                                            : (workspace.selectedCornerRadius === modelData ? Theme.accent : Theme.textSecondary)
                                                     font.family: Theme.bodyFont
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: Theme.fontSize2Xs
                                                     font.weight: Font.DemiBold
                                                 }
                                                 MouseArea {

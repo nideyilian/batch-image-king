@@ -18,7 +18,7 @@ TextArea {
     selectionColor: Theme.selectionBackground
     selectedTextColor: Theme.selectionForeground
     font.family: Theme.bodyFont
-    font.pixelSize: 11
+    font.pixelSize: Theme.fontSizeXs
     selectByMouse: true
     wrapMode: TextEdit.Wrap
 

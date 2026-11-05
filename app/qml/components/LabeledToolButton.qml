@@ -61,7 +61,7 @@ Rectangle {
                    ? Theme.textDisabled
                    : (root.active ? Theme.accent : Theme.textPrimary)
             font.family: Theme.bodyFont
-            font.pixelSize: 11
+            font.pixelSize: Theme.fontSizeXs
             font.weight: Font.Normal
         }
     }
