@@ -90,6 +90,8 @@ venv.bak/
 # AI 编码工具工作区（项目记忆、临时产物）
 .workbuddy/
 _test_result.xml
+# 评审/打包的临时工作目录（截图、日志、安装包草稿，体积大且随时可重建）
+.tmp*/
 
 # 更新清单签名私钥 —— 绝不能进仓库
 update_private_key.txt
