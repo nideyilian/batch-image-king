@@ -5,8 +5,8 @@
   "installer_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.5.0/batch-image-king-setup.exe",
   "required": false,
   "published_at": "2026-11-18",
-  "sha256": "a04758220a11e90ded5cb06b9f732694ffd5c6213846847941c9bdf43e3a5855",
-  "installer_sha256": "5e9de0089515e87a5e503c9c1799fecdb7ca50bbdfc44e8cecea157a75cca6c9",
+  "sha256": "9a7d5ae292f59ce36cda3e41a6e3f8ac8bce0c884c37a5bff299cc47a74e795a",
+  "installer_sha256": "1ceb7a5a5d66bdccebbca782e057dee5c8e12fd13b97f46e0a4bd56276b2567c",
   "signature": "",
   "signature_algorithm": "ed25519"
 }
