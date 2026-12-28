@@ -125,7 +125,7 @@ def test_title_bar_only_keeps_real_navigation_actions():
     assert source.count("HermesNavItem {") == 6
     assert 'text: "更多操作"' not in source
     for label in ('text: "新建画布"', 'text: "图层"', 'text: "文字"',
-                  'text: "异形"', 'text: "预设中心"', 'text: "更多命令"'):
+                  'text: "异形"', 'text: "预设库"', 'text: "更多命令"'):
         assert label in source
     assert 'text: "导出"' not in source
 

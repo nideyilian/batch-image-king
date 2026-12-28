@@ -89,6 +89,12 @@ class WorkspaceViewModel(QObject, metaclass=_WorkspaceMixinsMeta):
     selectionChanged = Signal()
     previewChanged = Signal()
     statusChanged = Signal()
+    # 自动抠图拆分的进度（供 QML 显示"处理 3/9"这类文本）
+    cutoutProgressChanged = Signal()
+    # 后台抠图完成 → 主线程建图层。
+    # 用信号而不是 QMetaObject.invokeMethod + Q_ARG(object)：后者在 PySide6 里
+    # 传 Python list 会静默失败（方法不被调用，无异常无日志）。
+    cutoutFolderReady = Signal(str, object)
     busyChanged = Signal()
     historyStateChanged = Signal()
     exportStateChanged = Signal()
@@ -165,8 +171,24 @@ class WorkspaceViewModel(QObject, metaclass=_WorkspaceMixinsMeta):
         self._final_preview_timer.setInterval(220)
         self._final_preview_timer.timeout.connect(self._queue_final_preview)
         self.selectionChanged.connect(self.layerAppearanceChanged.emit)
-        self.selectionChanged.connect(self.fontCatalogChanged.emit)
+        # ⚠️ 不要无条件把 selectionChanged 转发给 fontCatalogChanged。
+        #
+        # ## 为什么（2026-11-16 图层卡顿事故）
+        #
+        # 原来这行是无条件的：**选中任何图层都让整套字体绑定失效**。
+        # `fontCatalogChanged` 下面挂着字体树、字重列表、字面列表、最近使用…
+        # 每次都要跑 `textFontTreeOptions` 那条 2000+ 项的链。
+        #
+        # 用户选中一个**图片图层**时，这些字体属性一个都不会被读，但
+        # QML 依然会逐个求值 —— 实测单次选中 100ms 里的大头就是这个。
+        #
+        # 现在改成条件转发：只有「选中文字层」或「从文字层切走」时才发，
+        # 图片图层之间来回选完全不走字体链。
+        self._last_font_relevant_selection = False
+        self.selectionChanged.connect(self._on_selection_font_relevance_changed)
         self._fontCatalogLoaded.connect(self._on_font_catalog_loaded)
+        # 后台抠图完成 → 回主线程建图层（QueuedConnection 默认即跨线程排队）
+        self.cutoutFolderReady.connect(self._on_cutout_folder_ready)
         self._set_document(document or Document())
         if self._auto_render:
             self.requestPreview()
@@ -174,6 +196,20 @@ class WorkspaceViewModel(QObject, metaclass=_WorkspaceMixinsMeta):
 
 
 
+
+    @Property(str, notify=cutoutProgressChanged)
+    def cutoutProgress(self) -> str:
+        """自动抠图进度文本（空串表示未在跑）。
+
+        首次运行 rembg 要加载 167MB 模型（约 1-2 分钟），没有进度反馈
+        用户会以为卡死。QML 可以把它显示在状态栏或 toast 上。
+        """
+        return str(getattr(self, "_cutout_progress", "") or "")
+
+    @Property(bool, notify=cutoutProgressChanged)
+    def cutoutRunning(self) -> bool:
+        """自动抠图是否正在进行。"""
+        return bool(getattr(self, "_cutout_running", False))
 
     @Property(QObject, constant=True)
     def layerModel(self):
@@ -207,6 +243,23 @@ class WorkspaceViewModel(QObject, metaclass=_WorkspaceMixinsMeta):
     @Property(int, notify=documentInfoChanged)
     def canvasHeight(self) -> int:
         return int(getattr(self._document, "canvas_height", 0))
+
+    @Property(str, notify=documentInfoChanged)
+    def documentPresetId(self) -> str:
+        """当前文档来自哪个项目预设（空串表示不是从预设加载的）。
+
+        ## 用途
+
+        标签栏右键菜单据此显示「关闭此预设的 N 个标签页」。打开一个多页预设会
+        一次开出 N 个标签，用户想「把刚打开那一堆收掉」时需要这个入口。
+
+        ## 为什么不能用标题判断
+
+        两个预设可以都有叫「主图」的页，按标题匹配会把别人的标签页一起关掉。
+        `source_preset_id` 是 `loadPreset` 打开时打在文档上的标记，
+        与 `_close_workspace_tabs_for_preset` 用的是同一个字段。
+        """
+        return str(getattr(self._document, "source_preset_id", "") or "")
 
     @Property(float, notify=viewSettingsChanged)
     def zoomFactor(self) -> float:
@@ -959,6 +1012,35 @@ class WorkspaceViewModel(QObject, metaclass=_WorkspaceMixinsMeta):
     def selectedIsTextLayer(self) -> bool:
         return self.selectedLayerType == "文字"
 
+    def _on_selection_font_relevance_changed(self) -> None:
+        """选中变化时，只在「与字体有关」的切换上通知字体绑定。
+
+        ## 为什么需要这个中转（2026-11-16）
+
+        字体相关属性（字体树、字重、字面、最近使用…）都挂在
+        `fontCatalogChanged` 上。原来 `selectionChanged → fontCatalogChanged`
+        是**无条件**转发的，于是：
+
+        * 选中图片图层 → QML 照样重算整套字体绑定（一个都不会用到）
+        * 在两张图片之间来回选 → 每次都把 2000+ 项的字体树重算一遍
+
+        实测这就是「选中图层卡 100ms」的主因（emit 占总时间 504ms/5 次）。
+
+        现在只在真正相关时转发：
+        * 进入文字层（可能需要读它的字体状态）
+        * 从文字层离开（回到非文字状态，字体控件要重置显示）
+
+        非文字层之间切换 → 完全跳过字体链。
+        """
+        try:
+            is_text = bool(self.selectedIsTextLayer)
+        except Exception:  # noqa: BLE001 - 选中态偶尔在文档切换中途读不到
+            is_text = False
+        # 只有「进入/离开文字层」这个边界才需要刷新字体绑定
+        if is_text != getattr(self, "_last_font_relevant_selection", None):
+            self._last_font_relevant_selection = is_text
+            self.fontCatalogChanged.emit()
+
     @Property(str, notify=selectionChanged)
     def selectedImageSource(self) -> str:
         if not self.selectedHasImageSource:
@@ -1158,8 +1240,20 @@ class WorkspaceViewModel(QObject, metaclass=_WorkspaceMixinsMeta):
             ]
             self._text_font_tree_with_recent_cache_combined = combined
             self._text_font_tree_with_recent_cache_token = combined_token
-        return list(getattr(self, "_text_font_tree_with_recent_cache_combined", None) or
-                    (list(recent_group) + list(self._text_font_tree_options_cache)))
+            # 返回同一份对象引用（不 copy）。
+            #
+            # ⚠️ 这里原本是 `return list(...)`，每次都把 2000+ 项的字体树
+            # **整表复制一遍**。而 QML 侧每次读这个 Property 都会进到这里，
+            # 叠加起来是图层选择卡顿的第三个来源（实测单次选中 141 次调用）。
+            #
+            # 不 copy 是安全的：调用方（QML 绑定）只读不写；Python 侧要修改
+            # 时一律走 `_text_font_tree_with_recent_cache_token = None` 重建，
+            # 不会原地改这个列表。
+            return self._text_font_tree_with_recent_cache_combined
+        cached = getattr(self, "_text_font_tree_with_recent_cache_combined", None)
+        if cached is not None:
+            return cached
+        return list(recent_group) + list(self._text_font_tree_options_cache)
 
 
 

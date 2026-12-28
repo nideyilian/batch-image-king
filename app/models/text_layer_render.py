@@ -4,6 +4,8 @@ from PIL import Image, ImageDraw, ImageFilter
 import random
 import math
 from typing import List, Tuple, Optional
+from app.utils import rust_accel
+
 from app.models.text_layer_enums import (
     TextAlign, FontStyle, GradientType, GradientDirection, safe_print
 )
@@ -110,7 +112,12 @@ class TextLayerRenderMixin:
         if getattr(self, '_glow_enabled', False) and getattr(self, '_glow_strength', 0) > 0:
             radius = max(1, int(getattr(self, '_glow_radius', 1)))
             strength = max(0, min(20, int(getattr(self, '_glow_strength', 0))))
-            glow_mask = alpha.filter(ImageFilter.GaussianBlur(radius=radius))
+            # ---- Rust 加速（可选，失败静默回退）----
+            # 只对 alpha 单通道模糊，走 1.8× 那条路径（35 项对照全逐位一致）
+            glow_mask = rust_accel.try_fast("blur_plane", alpha, radius)
+            if glow_mask is None:
+                glow_mask = alpha.filter(ImageFilter.GaussianBlur(radius=radius))
+            # ---- 加速结束 ----
             glow_mask = glow_mask.point(
                 lambda value: min(255, round(value * (strength / 5.0)))
             )
@@ -124,7 +131,15 @@ class TextLayerRenderMixin:
 
         if getattr(self, '_shadow_enabled', False):
             blur = max(0, int(getattr(self, '_shadow_blur', 0)))
-            shadow_mask = alpha.filter(ImageFilter.GaussianBlur(radius=blur)) if blur else alpha
+            # ---- Rust 加速（可选，失败静默回退）----
+            shadow_mask = None
+            if blur:
+                shadow_mask = rust_accel.try_fast("blur_plane", alpha, blur)
+            if shadow_mask is None:
+                shadow_mask = (
+                    alpha.filter(ImageFilter.GaussianBlur(radius=blur)) if blur else alpha
+                )
+            # ---- 加速结束 ----
             shadow_mask = self._offset_mask(
                 shadow_mask,
                 getattr(self, '_shadow_offset_x', 0),
@@ -685,7 +700,36 @@ class TextLayerRenderMixin:
             # 重新渲染为大图
             large_image = self._render_text_internal()
             # 缩回目标尺寸
-            image = large_image.resize((original['width'], original['height']), Image.Resampling.LANCZOS)
+            #
+            # ---- Rust 加速（可选，失败静默回退）----
+            # 这里是 PIL 原生 `Image.resize`（RGBA 走「8 位预乘 → Q22 定点
+            # → 8 位反预乘」），`resize_pillow` 逐字复现了那条路径，
+            # 12 项对照全部逐位一致。
+            #
+            # ⚠️ 只在大图上接。这个判断是 2026-11-13 修正的：
+            # 早先测的是 608×245 这种小图，结论是 1.00x（拷贝开销抵消了
+            # 算法优势）；但超采样实际产出 2400×1000 以上的大图，实测：
+            #
+            #   2432×972  → 1216×486 :  29.0 → 16.4 ms  (1.77x)
+            #   4000×4000 → 2000×2000: 200.1 → 107.6 ms (1.86x)
+            #   5760×2560 → 2880×1280: 187.0 → 92.5 ms  (2.02x)
+            #
+            # 所以按**源图像素数**分流：低于 100 万像素（约 1000×1000）
+            # 走 PIL，那时拷贝开销确实占主导。
+            image = None
+            if large_image.width * large_image.height >= 1_000_000:
+                image = rust_accel.try_fast(
+                    "resize_pillow",
+                    large_image,
+                    original['width'],
+                    original['height'],
+                    "lanczos",
+                )
+            if image is None:
+                image = large_image.resize(
+                    (original['width'], original['height']), Image.Resampling.LANCZOS
+                )
+            # ---- 加速结束 ----
             # 笔位坐标同步缩回，供外部按最终尺寸计算字形落点
             if self._pending_pen_origin is not None:
                 self._pending_pen_origin = (

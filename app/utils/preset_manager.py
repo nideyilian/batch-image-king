@@ -34,9 +34,21 @@ class PresetManager:
         # 只锁写不锁读，会出现两个入口各自读到旧副本、后写的覆盖先写的。
         self._preset_write_lock = threading.RLock()
         self._ensure_presets_dir()
+        # ⚠️ 索引必须先加载，再导入初始预设。
+        #
+        # 旧顺序是 `_copy_initial_presets()` → `_load_index()`，这正是
+        # 「初始预设只被复制成无名文件、从不进索引」的根源：
+        # 复制那一步手里根本没有 `presets_index` 可用
+        # （实测报错 `'PresetManager' object has no attribute 'presets_index'`）。
+        #
+        # 改成先 load 再 import 之后，导入流程才能：
+        #   读数据 → 校验 → 落成 .cmp → 写进索引
+        # 让界面真正看得到这个预设。
+        self._load_index()
         if copy_initial:
             self._copy_initial_presets()
-        self._load_index()
+            # 导入过程会改索引，重新读一次保证内存态与磁盘一致
+            self._load_index()
         # 用户显式创建的分类名单（保持用户顺序）。分类本身仍是预设上的
         # category 字段，这份名单只多记「哪些分类是用户建的、按什么顺序排」。
         self._category_order = []
@@ -74,23 +86,109 @@ class PresetManager:
                 # 开发环境
                 program_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
             
-            # 查找初始预设文件
-            initial_presets_file = os.path.join(program_dir, "presets")
-            
-            # 如果用户预设目录为空且存在初始预设文件，则复制
-            if (os.path.exists(initial_presets_file) and 
-                os.path.isfile(initial_presets_file) and
-                not os.path.exists(self.index_file)):
-                
-                # 复制初始预设文件到用户目录
-                user_presets_file = os.path.join(self.presets_dir, "initial_presets")
-                shutil.copy2(initial_presets_file, user_presets_file)
-                safe_print(f"已复制初始预设文件到用户目录: {user_presets_file}")
+            # 查找初始预设文件。
+            #
+            # ## 2026-11-18 修：预设库空白
+            #
+            # 历史 bug：spec 里把 `presets` 当成目录打包，产物变成
+            # `_internal/presets/presets`（多一层），而这里查
+            # `_internal/presets` 要求 isfile —— 那里其实是目录 → 判定失败
+            # → 初始预设从未被复制 → 用户看到预设库空白。
+            #
+            # 修了两处：
+            # 1. spec 改成 `('presets', '.')`，产物就是 `_internal/presets`（文件）
+            # 2. **这里同时兼容旧结构** —— 已经装了旧版的用户，
+            #    程序目录里仍是 `presets/presets`，不该让他们升完级还是空白。
+            candidates = [
+                os.path.join(program_dir, "presets"),            # 正确结构
+                os.path.join(program_dir, "presets", "presets"),  # 旧版错位结构
+            ]
+
+            initial_presets_file = next(
+                (c for c in candidates if os.path.isfile(c)),
+                None,
+            )
+
+            # 把初始预设**导入成一个真正的预设条目**。
+            #
+            # ## 2026-11-18 修：预设库空白（完整因果链）
+            #
+            # 旧实现只做 `shutil.copy2` 把文件复制成 `initial_presets`，然后就结束了。
+            # 但 UI 列出预设的路径是：
+            #
+            #     扫 presets_dir 里的 *.cmp 文件 + 查 presets_index.json
+            #
+            # 而 `initial_presets` **既没有 .cmp 后缀、也没进索引** ——
+            # 于是数据躺在目录里，界面上一个都不显示。用户看到的就是"预设库空白"。
+            #
+            # 更前面还有一层：spec 把 `presets` 当目录打包，
+            # 产物变成 `presets/presets`，连 isfile 都判不过（已在上面的
+            # candidates 兼容 + spec 修正里解决）。
+            #
+            # 现在改成：读数据 → 校验 → 落成 {preset_id}.cmp → 写索引。
+            if initial_presets_file and not os.path.exists(self.index_file):
+                self._import_initial_preset(initial_presets_file)
                 
         except Exception as e:
             safe_print(f"复制初始预设文件失败: {e}")
             # 不影响程序继续运行
     
+    def _import_initial_preset(self, source_path: str) -> bool:
+        """把随包分发的初始预设导入成可用条目（.cmp + 索引）。
+
+        Returns:
+            True 表示导入成功（或已存在），False 表示这份数据不可用。
+        """
+        preset_id = "initial_presets"
+        target_path = self._preset_file_path(preset_id)
+
+        # 已经导入过就跳过（幂等：每次启动都会走到这里）
+        if os.path.exists(target_path) and preset_id in (self.presets_index or {}):
+            return True
+
+        try:
+            with open(source_path, "rb") as handle:
+                data = load_trusted_pickle(handle, source_path)
+        except Exception as exc:  # noqa: BLE001 - 初始预设坏了不该影响启动
+            safe_print(f"读取初始预设失败: {exc}")
+            self._set_error(f"读取初始预设失败: {exc}")
+            return False
+
+        if not self._is_valid_preset_data(data):
+            safe_print("初始预设数据格式不可用，跳过导入")
+            return False
+
+        try:
+            # 落成 .cmp（UI 只认这个后缀）
+            self._dump_pickle_atomic(data, target_path)
+
+            # 写索引 —— 缺了这一步，文件在目录里但界面依然空白
+            meta = self._metadata_from_preset_data(data)
+            entry = {
+                'name': '示例项目',
+                'description': '首次启动的示例预设',
+                'file': os.path.basename(target_path),
+                'category': '默认',
+                'created_at': datetime.datetime.now().isoformat(timespec='seconds'),
+                'updated_at': datetime.datetime.now().isoformat(timespec='seconds'),
+            }
+            entry.update(meta)
+            self.presets_index[preset_id] = entry
+            self._save_index()
+
+            safe_print(f"已导入初始预设: {target_path}")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            safe_print(f"导入初始预设失败: {exc}")
+            self._set_error(f"导入初始预设失败: {exc}")
+            # 失败时清掉半成品，避免留下一个没有索引的孤儿 .cmp
+            try:
+                if os.path.exists(target_path):
+                    os.remove(target_path)
+            except OSError:
+                pass
+            return False
+
     def _ensure_presets_dir(self):
         """确保预设目录存在，处理可能的异常情况"""
         if not os.path.exists(self.presets_dir):

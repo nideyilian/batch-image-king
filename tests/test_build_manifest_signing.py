@@ -218,9 +218,14 @@ def test_signing_warnings_survive_safe_print_filter():
     ):
         assert _should_print(must_print) is True, must_print
 
-    # 会被吞掉的（这就是最初踩的坑，写进测试当反例）
+    # ⚠️ 开头也必须可见（2026-11-13 补）。
+    # 原来它会被吞掉 —— 而「⚠️」的语义恰恰是「需要注意」，
+    # 把它当噪音过滤掉正好反了。现在加进 _ALWAYS_PRINT_PREFIXES。
+    assert _should_print("⚠️  未找到签名私钥，update.json 将不带签名") is True
+
+    # 真正该被吞的：无关键词、无前缀的普通进度消息
     for will_be_swallowed in (
-        "⚠️  未找到签名私钥，update.json 将不带签名",
-        "已刷新更新清单",
+        "已刷新清单文件",
+        "渲染完成 100 帧",
     ):
         assert _should_print(will_be_swallowed) is False, will_be_swallowed

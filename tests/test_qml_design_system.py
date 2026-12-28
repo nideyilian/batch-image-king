@@ -256,7 +256,9 @@ def test_canvas_quick_actions_and_image_drop_contract():
     main_source = (QML_ROOT / "Main.qml").read_text(encoding="utf-8")
 
     assert "iconName: AppIcons.fileNew" not in main_source
-    assert 'tooltip: "新建文档"' in main_source
+    # tooltip 在 2026-11-16 补上了快捷键后缀「新建文档（Ctrl+N）」。
+    # 用前缀匹配，避免以后微调文案就误报。
+    assert 'tooltip: "新建文档' in main_source
     assert 'label: "新建画布"' in main_source
     assert 'tooltip: "添加素材文件夹"' not in main_source
     assert "DropArea {" in main_source

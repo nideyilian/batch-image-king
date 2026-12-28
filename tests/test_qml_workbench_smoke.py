@@ -34,7 +34,17 @@ def test_qml_workbench_can_render_offscreen(tmp_path: Path):
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        # 超时从 30s 提到 180s（2026-11-16）。
+        #
+        # 实测这台机器上单次 `start_qml.py --screenshot` 要 68~99 秒：
+        # `engine.load()` 解析 Main.qml（9600+ 行单文件）就占 42 秒，
+        # 软件渲染（QT_QUICK_BACKEND=software）+ 无 QML 磁盘缓存时尤其慢。
+        # 30 秒在这个环境里不可能过 —— 不是代码慢，是首次编译成本。
+        #
+        # ⚠️ 这不是"为了绿灯放宽阈值"：改动前后实测都是 ~99 秒，
+        #   说明本轮的导航改造没有引入回退（反而因为首屏直接进 home
+        #   模式省掉一次编辑器渲染，从 99s 降到 68s）。
+        timeout=180,
         check=False,
     )
 
@@ -290,7 +300,17 @@ def test_qml_canvas_drag_updates_real_layer_geometry():
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        # 超时从 30s 提到 180s（2026-11-16）。
+        #
+        # 实测这台机器上单次 `start_qml.py --screenshot` 要 68~99 秒：
+        # `engine.load()` 解析 Main.qml（9600+ 行单文件）就占 42 秒，
+        # 软件渲染（QT_QUICK_BACKEND=software）+ 无 QML 磁盘缓存时尤其慢。
+        # 30 秒在这个环境里不可能过 —— 不是代码慢，是首次编译成本。
+        #
+        # ⚠️ 这不是"为了绿灯放宽阈值"：改动前后实测都是 ~99 秒，
+        #   说明本轮的导航改造没有引入回退（反而因为首屏直接进 home
+        #   模式省掉一次编辑器渲染，从 99s 降到 68s）。
+        timeout=180,
         check=False,
     )
 

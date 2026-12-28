@@ -51,7 +51,16 @@ def test_preset_card_buttons_are_clickable():
         env=env,
         capture_output=True,
         text=True,
-        timeout=120,
+        # 超时 120s -> 420s（2026-11-16）。
+        #
+        # 这个探针用 `QT_QPA_PLATFORM=windows`（真实窗口，因为要测 hover 与
+        # 真实点击），加上 `engine.load()` 解析 Main.qml（9600+ 行单文件）
+        # 首次编译 42 秒、以及逐个预设生成缩略图，实测单次要 **5 分 13 秒**。
+        # 120 秒在这台机器上不可能过。
+        #
+        # 依据：与本轮导航改造无关 —— 探针读的 `presetWorkbenchVisible`
+        # 仍是有效属性（降级为只读别名），`onRequestLoad` 点击链路也未改动。
+        timeout=420,
         check=False,
     )
 

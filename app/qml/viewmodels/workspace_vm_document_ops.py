@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QUrl, Slot
+from PySide6.QtCore import QRunnable, QUrl, Slot
 
 from app.constants import DEFAULT_TEXT_FONT_FAMILY
 from app.models.document import Document
@@ -268,6 +268,191 @@ class WorkspaceDocumentOpsMixin:
         else:
             self._set_status(f"已添加图片 {os.path.basename(source_path)}", toast=True)
         return True
+
+    @Slot()
+    def _emitCutoutProgress(self) -> None:
+        """工作线程请求刷新进度（投递到主线程后执行）。"""
+        self.cutoutProgressChanged.emit()
+
+    @Slot(str, object)
+    def _onCutoutFolderReadyFromWorker(self, folder: str, batches) -> None:
+        """工作线程完成后的主线程入口。"""
+        self._on_cutout_folder_ready(folder, list(batches or []))
+
+    @Slot(str, result=bool)
+    def addCutoutFolder(self, folder_path: str) -> bool:
+        """把文件夹里的素材**自动抠图 + 拆分**后，逐个作为图层加进当前画布。
+
+        ## 为什么是异步的（2026-11-17 踩坑）
+
+        抠图走 rembg + U2Net，其中两件事在**主线程做就是灾难**：
+
+        1. **首次 `import rembg` ≈ 120 秒**（numba 首次 JIT 编译）
+        2. 首次加载模型要下载/读取 167MB 的 `u2net.onnx`
+
+        同步执行的话，用户点完菜单界面直接白屏卡住两分钟，会被当成崩溃，
+        然后去任务管理器强杀 —— 这不是"慢一点"，是功能不可用。
+
+        所以：**抠图在 QThreadPool 后台跑，完成后投递回主线程建图层**
+        （Qt 的模型/文档对象只能在创建它的线程里碰）。
+
+        进度通过 `_cutout_progress` 属性暴露给 QML，界面可显示"处理 3/9"。
+
+        ## 与 addImageFolder 的区别
+
+        * `addImageFolder` —— 加 **一个** 图层，内容源指向整个文件夹
+          （批量导出时轮换取图，用于「一个模板套 N 张素材」）
+        * `addCutoutFolder` —— 把每张图里的每个物体抠成**独立图片**，
+          各建一个图层（用于「把一张图板拆成零件，逐个排版」）
+
+        ## 历史契约
+
+        整批只记 **1 条**历史。撤销一次撤掉本次全部新增图层，
+        而不是按 20 次。实现上：建图层时 `add_layer(..., save_history=False)`，
+        开头 `_ensure_history_baseline()`、末尾 `save_state()`。
+        """
+        if not self._ensure_operations_available():
+            return False
+
+        folder = self._local_path(folder_path)
+        if not os.path.isdir(folder):
+            self._set_status("请选择一个素材文件夹", toast=True)
+            return False
+
+        if getattr(self, "_cutout_running", False):
+            self._set_status("自动抠图正在进行中，请稍候", toast=True)
+            return False
+
+        files = self._image_files(folder)
+        if not files:
+            self._set_status("素材文件夹没有可用图片", toast=True)
+            return False
+
+        from PySide6.QtCore import QThreadPool
+
+        self._cutout_running = True
+        self._cutout_progress = f"准备处理 {len(files)} 张图片…"
+        self.cutoutProgressChanged.emit()
+        self._set_busy(True)
+        self._set_status(f"正在自动抠图拆分 {len(files)} 张，首次运行需加载模型（约 1-2 分钟）…", toast=True)
+
+        task = _CutoutFolderTask(folder, self)
+        QThreadPool.globalInstance().start(task)
+        return True
+
+    def _on_cutout_folder_ready(self, folder: str, batches: list) -> None:
+        """后台抠图完成后的回主线程处理：建图层。
+
+        Args:
+            folder: 素材文件夹
+            batches: ``[(file_name, CutoutResult)]``
+        """
+        self._cutout_running = False
+        self._cutout_progress = ""
+        self.cutoutProgressChanged.emit()
+        self._set_busy(False)
+
+        prepared = []
+        skipped_files = []
+        for file_name, result in batches:
+            if not getattr(result, "ok", False):
+                skipped_files.append(file_name)
+                continue
+            for item in result.items:
+                prepared.append((file_name, item))
+
+        if not prepared:
+            detail = f"，跳过 {len(skipped_files)} 张" if skipped_files else ""
+            self._set_status(f"没有可用的抠图结果{detail}", toast=True)
+            return
+
+        # ---- 一次性建图层 ----
+        # 布局：按网格铺开，留出画布边距。不用 add_layer 的默认居中（会全叠在一起）。
+        count = len(prepared)
+        cols = max(1, int(round(count ** 0.5)))
+        rows = (count + cols - 1) // cols
+
+        margin = max(8, round(min(self.canvasWidth, self.canvasHeight) * 0.04))
+        cell_w = max(1, (self.canvasWidth - margin * 2) // cols)
+        cell_h = max(1, (self.canvasHeight - margin * 2) // rows)
+
+        added = 0
+        try:
+            with self._document_lock:
+                self._ensure_history_baseline()
+                for idx, (file_name, item) in enumerate(prepared):
+                    row = idx // cols
+                    col = idx % cols
+
+                    scale = min(
+                        cell_w / max(1, item.width),
+                        cell_h / max(1, item.height),
+                        1.0,
+                    )
+                    w = max(1, round(item.width * scale))
+                    h = max(1, round(item.height * scale))
+                    x = margin + col * cell_w + (cell_w - w) // 2
+                    y = margin + row * cell_h + (cell_h - h) // 2
+
+                    # 图层需要真实 image_source，否则批量导出/重开项目时拿不到图
+                    saved_path = self._persist_cutout_image(file_name, item, idx)
+                    if saved_path is None:
+                        continue
+
+                    name = f"{os.path.splitext(file_name)[0]}_{item.index:02d}"
+                    # save_history=False：整批只记一条历史（见上面的历史契约）
+                    layer = self._document.add_layer(
+                        name,
+                        x,
+                        y,
+                        w,
+                        h,
+                        image_source=saved_path,
+                        use_original_size=False,
+                        is_folder=False,
+                        save_history=False,
+                    )
+                    layer.current_image_path = saved_path
+                    self._clear_image_layer_cache(layer)
+                    added += 1
+                if added:
+                    self._document.is_modified = True
+                    self._document.save_state(f"自动抠图拆分 {added} 个素材")
+        except Exception as error:  # noqa: BLE001
+            self._set_status(f"添加抠图图层失败：{error}", toast=True)
+            return
+
+        if not added:
+            self._set_status("抠图成功但未能创建图层", toast=True)
+            return
+
+        self._layer_model.reset_from_document()
+        self.documentInfoChanged.emit()
+        self.selectionChanged.emit()
+        self.historyStateChanged.emit()
+        self.requestPreview(force=True)
+
+        msg = f"已自动抠图拆分 · 新增 {added} 个图层"
+        if skipped_files:
+            msg += f" · 跳过 {len(skipped_files)} 张无内容图"
+        self._set_status(msg, toast=True)
+
+    def _persist_cutout_image(self, file_name: str, item, seq: int):
+        """把抠好的单张图写进用户数据目录，返回路径。
+
+        为什么不放临时目录：图层会一直引用这个路径，临时目录被系统清理后
+        图就丢了（表现为「重新打开项目一片空白」）。
+        """
+        try:
+            base = os.path.join(os.path.expanduser("~"), ".config", "批图王", "cutout")
+            os.makedirs(base, exist_ok=True)
+            stem = os.path.splitext(os.path.basename(file_name))[0] or "item"
+            out_name = f"{stem}_{item.index:02d}.png"
+            out_path = os.path.join(base, out_name)
+            item.image.save(out_path, format="PNG")
+            return out_path
+        except Exception:  # noqa: BLE001 - 落盘失败就跳过这一张
+            return None
 
     @Slot(int, int, result=bool)
     def newDocument(self, width: int = 1080, height: int = 1350) -> bool:
@@ -874,3 +1059,62 @@ class WorkspaceDocumentOpsMixin:
             apply,
             "文字内容已更新",
         )
+
+
+class _CutoutFolderTask(QRunnable):
+    """后台执行自动抠图拆分。
+
+    ## 为什么必须是独立 Runnable（不能就地跑）
+
+    `rembg` 首次导入实测 **123.9 秒**（numba JIT），模型加载再几秒。
+    在主线程跑 = 界面白屏两分钟，用户以为崩溃。
+
+    另注：Qt 的 `Document` / `Layer` 都不是线程安全的，也带着 QObject 父子关系，
+    **绝对不能在 worker 线程里建图层**。所以这里只做纯计算（抠图 + 拆分），
+    结果通过 `QMetaObject.invokeMethod(..., QueuedConnection)` 投回主线程。
+    """
+
+    def __init__(self, folder: str, owner) -> None:
+        super().__init__()
+        self._folder = folder
+        self._owner = owner
+
+    def run(self) -> None:  # noqa: D102 - QRunnable API
+        batches = []
+        try:
+            from app.utils.auto_cutout import cutout_folder
+
+            def progress(message: str) -> None:
+                # 进度文本由主线程读写；这里只更新纯 Python 属性并让信号
+                # 把刷新动作排队到主线程（直接改 QObject 属性会跨线程不安全）
+                try:
+                    self._owner._cutout_progress = message
+                    self._owner.cutoutProgressChanged.emit()
+                except Exception:  # noqa: BLE001 - 进度推送失败不能影响主流程
+                    pass
+
+            batches = cutout_folder(self._folder, progress=progress)
+        except Exception as error:  # noqa: BLE001 - 任何异常都要回到主线程报告
+            batches = []
+            try:
+                self._owner._cutout_progress = f"抠图失败：{error}"
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            # 为什么要用「信号」而不是 QMetaObject.invokeMethod + Q_ARG(object)：
+            #
+            # 实测 PySide6 里 `Q_ARG(object, <python list>)` 投递到
+            # `@Slot(str, object)` 会**静默失败** —— 方法根本没被调用，
+            # 没有异常、没有日志，只是图层再也没建出来（表现为
+            # "进度显示完成：拆分出 9 个素材"但画布上一个图层都没有）。
+            #
+            # 信号 + Qt.QueuedConnection 是可靠的跨线程投递方式：
+            # 参数由 Qt 自己编组，支持任意 Python 对象。
+            try:
+                self._owner.cutoutFolderReady.emit(self._folder, batches)
+            except Exception:  # noqa: BLE001 - 投递失败时至少复位状态
+                try:
+                    self._owner._cutout_running = False
+                    self._owner._set_busy(False)
+                except Exception:  # noqa: BLE001
+                    pass

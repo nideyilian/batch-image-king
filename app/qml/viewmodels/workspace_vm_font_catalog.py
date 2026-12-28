@@ -479,16 +479,58 @@ class WorkspaceFontCatalogMixin:
         if new_entries == entries:
             return
         self._recent_text_fonts_cache = list(new_entries)
-        # 清树缓存 token 并触发 UI 刷新
+        # 清树缓存 token 并触发 UI 刷新。
+        # `_recent_group_cache_key` 也会因为 recent 内容变了而不匹配，
+        # 但显式清掉更稳妥（hash 碰撞或内容恰好相同的情况不留隐患）。
         self._text_font_tree_with_recent_cache_token = None
+        self._recent_group_cache_key = None
+        self._recent_group_cache = None
         self._save_recent_text_fonts(new_entries)
         self.recentTextFontsChanged.emit()
         self.fontCatalogChanged.emit()
 
     def _build_recent_font_tree_group(self) -> list:
+        """构建「最近使用字体」分组。
+
+        ## 性能：2026-11-16 加缓存（原实现每次重建，是图层选择卡顿的第二源头）
+
+        这个函数里有两处昂贵操作：
+
+        1. **遍历整个字体目录**建 `family→label` 与 `family→face` 两张查表 ——
+           本机 2000+ 字体，每次 78 万次 `casefold()`；
+        2. `not in {f.casefold() for f in families[key]["faces"]}`
+           **每次循环都重建整个 set**，O(n²)。
+
+        而它的调用者是 `textFontTreeOptions` 这个 `@Property`，
+        QML **每次读属性都会进来**。实测选中一次图层触发 141 次，累计 0.41 秒。
+
+        有意思的是上层 `textFontTreeOptions` 已经有 token 缓存，但
+        `_build_recent_font_tree_group()` 在**算 token 之前**就被调用了 ——
+        缓存形同虚设。这里加一层以「recent 列表内容 + 基础树长度」为 key 的缓存，
+        真正做到「recent 没变就不重建」。
+        """
         entries = self._load_recent_text_fonts()
         if not entries:
+            self._recent_group_cache = []
+            self._recent_group_cache_key = None
             return []
+
+        # ---- 缓存命中判断 ----
+        # key 用 recent 列表的内容（family/face 序列）+ 基础树长度。
+        # 基础树变了（字体目录加载完成）也要重建，否则 label 会是旧的。
+        try:
+            cache_key = (
+                tuple(
+                    (str(e.get("family", "") or ""), str(e.get("face", "") or ""))
+                    for e in entries
+                ),
+                len(self._text_font_tree_options_cache or ()),
+            )
+        except Exception:
+            cache_key = None
+        if cache_key is not None and cache_key == getattr(self, "_recent_group_cache_key", None):
+            return list(getattr(self, "_recent_group_cache", None) or [])
+
         # 建立 family→faces 索引；按 entries 顺序为 family 排序
         family_order = []
         families: dict = {}
@@ -499,10 +541,22 @@ class WorkspaceFontCatalogMixin:
                 continue
             key = fam.casefold()
             if key not in families:
-                families[key] = {"family": fam, "faces": []}
+                # faces 同时维护一个 set 用于 O(1) 去重 ——
+                # 原来每次都在推导式里重建 set，是 O(n²) 的来源
+                families[key] = {"family": fam, "faces": [], "seen": set()}
                 family_order.append(key)
-            if face and face.casefold() not in {f.casefold() for f in families[key]["faces"]}:
-                families[key]["faces"].append(face)
+            if face:
+                face_key = face.casefold()
+                if face_key not in families[key]["seen"]:
+                    families[key]["seen"].add(face_key)
+                    families[key]["faces"].append(face)
+
+        group_label_lookup: dict = {}
+        for group in list(self._text_font_tree_options_cache or []) or []:
+            fam = str(group.get("family", "") or group.get("value", "") or "").strip()
+            label = str(group.get("label", "") or fam).strip()
+            if fam:
+                group_label_lookup[fam.casefold()] = label
 
         # 查 family→label 的映射（走字体目录树）
         group_label_lookup: dict = {}
@@ -565,8 +619,10 @@ class WorkspaceFontCatalogMixin:
                     "children": normalized_children,
                 })
         if not children:
+            self._recent_group_cache = []
+            self._recent_group_cache_key = cache_key
             return []
-        return [{
+        result = [{
             "label": "最近使用",
             "value": "__recent__",
             "family": "",
@@ -574,21 +630,65 @@ class WorkspaceFontCatalogMixin:
             "children": [],
             "__recent_block__": True,
         }] + children
+        # 写回缓存 —— 下次 recent 与基础树都没变时直接返回，不再遍历字体目录
+        self._recent_group_cache = result
+        self._recent_group_cache_key = cache_key
+        return list(result)
+
+    def _font_group_index(self) -> dict:
+        """family（小写）→ 字体组 dict 的索引，供 O(1) 查找。
+
+        ## 为什么需要（2026-11-16）
+
+        `_selected_font_face` / `_nearest_font_face_for_weight` 原来是
+        `for group in self.textFontTreeOptions` 线性扫全部字体族（本机 2000+），
+        每层都做两次 `casefold()`。实测选中一次图层会调用 108 次，
+        累计 0.10 秒 —— 叠加在每次 `selectionChanged` 上就是可感知的卡顿。
+
+        索引按「基础字体树的长度 + recent token」做 key 缓存，树没变就不重建。
+        ⚠️ 不能用 `id(tree)` 做 key：Python 对象回收后地址会复用，
+           出现「树换了但 id 相同」的误命中，表现为字重下拉里显示上一个字体的选项。
+        """
+        tree = self.textFontTreeOptions
+        try:
+            # 基础树长度 + recent 缓存代数：两者变化都意味着内容变了
+            tree_token = (
+                len(tree),
+                getattr(self, "_recent_group_cache_key", None),
+                len(self._text_font_tree_options_cache or ()),
+            )
+        except Exception:
+            tree_token = None
+        cached = getattr(self, "_font_group_index_cache", None)
+        if cached is not None and getattr(self, "_font_group_index_token", None) == tree_token:
+            return cached
+
+        index: dict = {}
+        for group in tree or []:
+            # 跳过「最近使用」区块：它是真实字体族的截断副本，不应用于字重查找
+            if bool(group.get("__recent_block__")) or group.get("group") in (
+                "recent",
+                "__recent_header__",
+            ):
+                continue
+            fam = str(group.get("family", "") or group.get("value", "") or "").strip()
+            if fam:
+                index.setdefault(fam.casefold(), group)
+        self._font_group_index_cache = index
+        self._font_group_index_token = tree_token
+        return index
 
     def _selected_font_face(self, family: str = "", face: str = ""):
         family = family or self.selectedTextFontFamily
         face = face or self.selectedTextFontFace
-        for group in self.textFontTreeOptions:
-            # 跳过最近使用区块：它是真实字体族的"截断副本"（只含用户最近用的 face），
-            # 不应用于字重/字重选项/最近 face 查找；否则 Bold-only 的 recent 会让 selectedTextBold
-            # / selectedTextFontWeightOptions 只能看到 700，看不到 Light/Regular 等真实字重。
-            if bool(group.get("__recent_block__")) or group.get("group") in ("recent", "__recent_header__"):
-                continue
-            if str(group.get("family", "")).casefold() != str(family).casefold():
-                continue
-            for item in group.get("children", []) or []:
-                if str(item.get("face", "")).casefold() == str(face).casefold():
-                    return item
+        # O(1) 找族，不再线性扫 2000+ 个字体族
+        group = self._font_group_index().get(str(family).casefold())
+        if group is None:
+            return None
+        face_key = str(face).casefold()
+        for item in group.get("children", []) or []:
+            if str(item.get("face", "")).casefold() == face_key:
+                return item
         return None
 
     def _nearest_font_face(self, bold: bool, italic: bool):
@@ -596,16 +696,14 @@ class WorkspaceFontCatalogMixin:
 
     def _nearest_font_face_for_weight(self, weight: int, italic: bool):
         family = self.selectedTextFontFamily
+        # O(1) 找族（原来线性扫 2000+ 字体族，见 _font_group_index 注释）
+        group = self._font_group_index().get(str(family).casefold())
         candidates = []
-        for group in self.textFontTreeOptions:
-            if bool(group.get("__recent_block__")) or group.get("group") in ("recent", "__recent_header__"):
-                continue
-            if str(group.get("family", "")).casefold() == family.casefold():
-                candidates = [
-                    item for item in (group.get("children", []) or [])
-                    if not bool(item.get("synthetic", False))
-                ]
-                break
+        if group is not None:
+            candidates = [
+                item for item in (group.get("children", []) or [])
+                if not bool(item.get("synthetic", False))
+            ]
         if not candidates:
             return None
         same_italic = [item for item in candidates if bool(item.get("italic")) == bool(italic)]

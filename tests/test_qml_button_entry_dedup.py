@@ -38,8 +38,8 @@ def test_empty_workspace_owns_new_and_open_buttons() -> None:
 
     new_tab_command = re.search(
         r"IconButton\s*\{\s*iconName:\s*AppIcons\.add"
-        r"[^}]*tooltip:\s*\"新建文档\""
-        r"[^}]*visible:\s*window\.hasOpenDocument[^}]*\}",
+        r"[\s\S]{0,400}?tooltip:\s*\"新建文档[^\"]*\""
+        r"[\s\S]{0,400}?visible:\s*window\.hasOpenDocument",
         source,
     )
     assert new_tab_command is not None

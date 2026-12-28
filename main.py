@@ -193,6 +193,25 @@ def show_dependency_status():
     else:
         print("[INFO] 使用基础功能模式（可选依赖未安装）")
 
+    # Rust 渲染内核（可选加速层，缺失或异常都会自动回退 PIL，不影响功能）
+    try:
+        import logging
+        from app.utils import rust_accel
+
+        _status = rust_accel.status()
+        print(f"[{'OK' if rust_accel.available() else 'INFO'}] {_status}")
+        # 同时写日志：打包后的 exe 看不到 stdout，日志是唯一可查的地方。
+        # logger 名必须与 setup_logging 里的一致（'批图王'），否则 handler 不匹配。
+        logging.getLogger('批图王').info(_status)
+        # 线程数单独记一行：排查「界面卡顿」时需要知道它拿了多少核
+        if rust_accel.available():
+            logging.getLogger('批图王').info(
+                "Rust 渲染线程数：%d（用 BTPW_RUST_THREADS 覆盖）",
+                rust_accel.thread_count(),
+            )
+    except Exception:  # noqa: BLE001 —— 状态打印失败绝不能影响启动
+        pass
+
 def handle_exception(exc_type: type, exc_value: BaseException, exc_traceback: Optional[object]) -> None:
     """全局异常处理函数"""
     if issubclass(exc_type, KeyboardInterrupt):

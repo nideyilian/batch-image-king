@@ -29,6 +29,21 @@ def needs_cropping(bounds, image):
     return (left > 0 or top > 0 or right < image.width or bottom < image.height)
 
 
+# 视图变换键：这些是「用户现在在看哪」，不是文档内容。
+#
+# 撤销/重做时**不恢复**它们 —— 否则改一个图层再撤销，画布会突然缩放/平移到
+# 别处（用户以为弄丢了东西）。快照阶段就剔除，恢复阶段自然碰不到。
+_VIEW_TRANSFORM_KEYS = ("zoom_factor", "offset_x", "offset_y")
+
+
+def _strip_view_transform(view_settings) -> dict:
+    """返回一份去掉视图变换的 view_settings 快照。"""
+    data = copy.deepcopy(dict(view_settings or {}))
+    for key in _VIEW_TRANSFORM_KEYS:
+        data.pop(key, None)
+    return data
+
+
 
 class Document(DocumentLayers, DocumentRandomize, DocumentRender, DocumentExport, QObject):
     """文档模型，包含画布和图层信息
@@ -260,7 +275,22 @@ class Document(DocumentLayers, DocumentRandomize, DocumentRender, DocumentExport
             'layers': serialize_layer_tree(self.layers, lambda layer: layer.serialize()),
             'selected_layer_index': self.selected_layer_index,
             'selected_layer_indices': list(self.selected_layer_indices),
-            'view_settings': copy.deepcopy(self.view_settings),
+            # ⚠️ 只快照「文档级」视图设置，**排除视图变换**（缩放/平移）。
+            #
+            # ## 为什么（2026-11-16 撤销跳视图 bug）
+            #
+            # `view_settings` 里混了两类东西：
+            #   * 文档级的展示偏好：标尺/参考线/吸附 —— 属于文档，该随撤销恢复
+            #   * 纯交互态：zoom_factor / offset_x / offset_y —— 属于"用户现在在看哪"
+            #
+            # 整份快照会让「撤销一次图层改动」把画布缩放和平移一起弹回去，
+            # 用户体验就是"撤销完画面跳到别处了"，还以为丢了东西。
+            #
+            # 主流实现都不把视图变换放进 document 的 undo stack
+            # （Photoshop 的 History 不记录 Hand/Zoom；Figma 的撤销也不动 viewport；
+            #   GIMP 把缩放/滚动放在独立的 View 状态里）。
+            # 这里对齐同一做法：快照时剔除，恢复时也就不会碰到。
+            'view_settings': _strip_view_transform(self.view_settings),
             'binding_groups': copy.deepcopy(self.binding_manager.serialize()),
             'layer_size_matches': copy.deepcopy(self.layer_size_match_manager.serialize()),
         }
@@ -298,7 +328,21 @@ class Document(DocumentLayers, DocumentRandomize, DocumentRender, DocumentExport
         self.canvas_height = state.get('canvas_height', self.canvas_height)
         self.selected_layer_index = state.get('selected_layer_index', -1)
         self.selected_layer_indices = list(state.get('selected_layer_indices', []))
-        self.view_settings = copy.deepcopy(state.get('view_settings', self.view_settings))
+        # 只恢复「文档级」视图设置，**保留当前的缩放/平移**。
+        #
+        # 快照侧已经剔除了 zoom_factor / offset_x / offset_y（见 _strip_view_transform），
+        # 这里再用 update 而不是整体赋值，双重保证：
+        #   * 即使遇到旧版本留下的、含视图变换的快照，也不会把画面弹走
+        #   * 新快照里没有这三个键，update 自然不碰它们
+        #
+        # 注意用 update 而不是 `self.view_settings = ...`：后者会替换整个 dict，
+        # 把当前 zoom/offset 直接丢掉 —— 那正是这个 bug 的原始形态。
+        restored_view = state.get('view_settings')
+        if isinstance(restored_view, dict):
+            self.view_settings.update(
+                {k: copy.deepcopy(v) for k, v in restored_view.items()
+                 if k not in _VIEW_TRANSFORM_KEYS}
+            )
 
         # 命中测试缓存需要随撤销/重做的结构变化失效
         self.bump_hit_test_version()

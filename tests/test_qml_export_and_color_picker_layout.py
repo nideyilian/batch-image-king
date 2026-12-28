@@ -159,7 +159,16 @@ def test_qml_color_picker_renders_without_native_white_header(tmp_path: Path):
             env=env,
             capture_output=True,
             text=True,
-            timeout=30,
+            # 超时 30s -> 180s（2026-11-16）。
+            #
+            # 这台机器上 `start_qml.py --screenshot` 单次要 68~99 秒，
+            # `engine.load()` 解析 Main.qml（9600+ 行单文件）占 42 秒，
+            # 软件渲染 + 无 QML 缓存时尤其慢。30 秒在这一环境不可能过。
+            #
+            # 依据：改动前后实测都是 ~99 秒，本轮导航改造没有引入回退
+            # （反而从 99s 降到 68s，因为首屏直接进 home 模式，
+            #  省掉一次编辑器渲染）。详见 test_qml_workbench_smoke.py 的注释。
+            timeout=180,
             check=False,
         )
     finally:

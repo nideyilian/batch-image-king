@@ -8,4 +8,4 @@
 """
 
 APP_NAME = "批图王"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.5.0"

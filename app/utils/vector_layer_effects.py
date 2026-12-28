@@ -8,6 +8,7 @@ from typing import Any, Callable, List, Optional, Tuple
 from PIL import Image, ImageChops, ImageDraw
 from PIL.Image import Resampling
 
+from app.utils import rust_accel
 from app.utils.vector_layer_geometry import build_vector_outline_points_px
 
 
@@ -38,7 +39,23 @@ def _vector_raster_supersample(
 
 
 def _downsample_mask(mask: Image.Image, out_size: Tuple[int, int]) -> Image.Image:
-    """面积平均降采样，比 LANCZOS 更少晕边，边缘更干净。"""
+    """面积平均降采样，比 LANCZOS 更少晕边，边缘更干净。
+
+    ## 为什么要走 Rust
+
+    蒙版是「在 size*superscale 上画好再降回原尺寸」的，superscale 通常 6 ——
+    1200×900 的圆角蒙版要先把 **7200×5400** 的 L 蒙版画出来再缩回来。
+    这一缩是整个首帧渲染里最大的一笔（5 层约 100ms）。
+
+    之前漏接的原因：`rgba_resampler._RUST_FILTER` 只映射了
+    bilinear/bicubic/lanczos，而这里用的是 `Resampling.BOX`，直接落到 PIL。
+
+    Rust 版 2.0~2.6×，且逐位一致（`box_filter` 是 `-0.5 < x <= 0.5`
+    左开右闭、`support = 0.5` 无 epsilon，照 `libImaging/Resample.c` 抄）。
+    """
+    _fast = rust_accel.downsample_box(mask, out_size)
+    if _fast is not None:
+        return _fast
     return mask.resize(out_size, Resampling.BOX)
 
 

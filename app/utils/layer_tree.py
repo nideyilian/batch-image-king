@@ -168,60 +168,103 @@ def display_entries(nodes: Iterable) -> List[Tuple[int, object, int]]:
 
 
 def serialize_layer_tree(nodes: Iterable, serialize_layer_func) -> List[dict]:
-    """Serialize the linear runtime list into recursive group data."""
-    node_list = list(nodes or [])
-    grouped_children: Dict[str, List[dict]] = {}
-    top_level: List[dict] = []
+    """Serialize the linear runtime list into recursive group data.
 
+    运行时是「扁平列表 + parent_group_id」，文件里是「嵌套树 + children」。
+    转换规则：
+
+    * 每个节点（图层**或组**）若有 ``parent_group_id`` 且父组存在，就挂到
+      父组的 ``children`` 里；否则作为顶层元素。
+    * 组的 ``children`` 顺序沿用运行时列表顺序。
+    * ``parent_group_id`` 本身不写入文件 —— 嵌套结构已表达了这个关系。
+
+    ⚠️ **组也可以属于另一个组。** 早期实现只把非组图层挂进 children，
+    导致「组套组」在保存时层级丢失（内层组被当成顶层元素，读回后
+    parent_group_id 全为 None）。这里显式处理了组的嵌套。
+    """
+    node_list = list(nodes or [])
+    groups = group_map(node_list)
+
+    # 第一遍：为每个组生成 dict（children 先留空），并记录它的父组
+    group_data: Dict[str, dict] = {}
+    group_parent: Dict[str, Optional[str]] = {}
+    for node in node_list:
+        if not is_layer_group(node):
+            continue
+        gid = str(getattr(node, "group_id", "") or "")
+        if not gid:
+            continue
+        data = node.serialize() if hasattr(node, "serialize") else {}
+        data["children"] = []
+        group_data[gid] = data
+        parent = get_parent_group_id(node)
+        # 父组必须真实存在，否则视为顶层（避免悬挂引用）
+        group_parent[gid] = parent if parent in groups else None
+
+    # 第二遍：把每个节点挂到父组的 children，或作为顶层
+    result: List[dict] = []
     for node in node_list:
         if is_layer_group(node):
+            gid = str(getattr(node, "group_id", "") or "")
+            if gid and gid in group_data:
+                data = group_data[gid]
+                parent = group_parent.get(gid)
+                if parent:
+                    group_data[parent]["children"].append(data)
+                else:
+                    result.append(data)
+            else:
+                # 组没有 group_id（理论上不会发生：LayerGroup 构造时用 uuid4 兜底）。
+                # 保守处理：仍作为顶层输出，不退化成丢弃。
+                data = node.serialize() if hasattr(node, "serialize") else {}
+                data.setdefault("children", [])
+                result.append(data)
             continue
+
         data = serialize_layer_func(node)
         data.pop("parent_group_id", None)
         data.pop("_parent_group_id", None)
         gid = get_parent_group_id(node)
-        if gid:
-            grouped_children.setdefault(gid, []).append(data)
+        if gid and gid in groups:
+            group_data[gid]["children"].append(data)
         else:
-            top_level.append(data)
+            # 无父组，或父组已不存在（悬挂引用）：作为顶层图层保留，不丢数据
+            result.append(data)
 
-    result: List[dict] = []
-    emitted_groups = set()
-    for node in node_list:
-        if is_layer_group(node):
-            data = node.serialize() if hasattr(node, "serialize") else {}
-            gid = str(getattr(node, "group_id", "") or "")
-            data["children"] = grouped_children.get(gid, [])
-            result.append(data)
-            emitted_groups.add(gid)
-            continue
-        gid = get_parent_group_id(node)
-        if not gid:
-            result.append(serialize_layer_func(node))
-        elif gid not in emitted_groups and gid not in group_map(node_list):
-            # Orphaned child: preserve it as a normal layer instead of dropping data.
-            data = serialize_layer_func(node)
-            data.pop("parent_group_id", None)
-            data.pop("_parent_group_id", None)
-            result.append(data)
     return result
 
 
 def deserialize_layer_tree(layers_data: Iterable[dict], deserialize_layer_func, parent=None) -> List:
-    """Flatten recursive group data into the runtime linear list."""
+    """Flatten recursive group data into the runtime linear list.
+
+    文件里是嵌套树，运行时是扁平列表 + ``parent_group_id``。这里递归展开：
+
+    * 组本身先加入结果列表，再递归处理它的 children；
+    * 每个直接子节点（**包括子组**）都会被打上 ``parent_group_id``；
+    * 子组自己的 children 递归时挂到子组的 id 上，不是父组的。
+
+    ⚠️ **必须支持组嵌套**：早期实现只对非组子节点调用
+    ``deserialize_layer_func``，子组会被当成普通图层反序列化，类型退化成
+    Image 且丢失 children。这里改为对所有子节点递归。
+    """
     result: List = []
-    for item in layers_data or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "group":
-            group = LayerGroup.deserialize(item, parent=parent)
-            result.append(group)
-            for child_data in item.get("children", []) or []:
-                if not isinstance(child_data, dict):
-                    continue
-                child = deserialize_layer_func(copy.deepcopy(child_data), parent=parent)
-                set_parent_group_id(child, group.group_id)
-                result.append(child)
-        else:
-            result.append(deserialize_layer_func(copy.deepcopy(item), parent=parent))
+
+    def _walk(items: Iterable[dict], owner_group_id: Optional[str]) -> None:
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "group":
+                group = LayerGroup.deserialize(item, parent=parent)
+                if owner_group_id:
+                    set_parent_group_id(group, owner_group_id)
+                result.append(group)
+                # 递归处理该组的子节点，owner 改为自己的 group_id
+                _walk(item.get("children", []) or [], group.group_id)
+            else:
+                layer = deserialize_layer_func(copy.deepcopy(item), parent=parent)
+                if owner_group_id:
+                    set_parent_group_id(layer, owner_group_id)
+                result.append(layer)
+
+    _walk(layers_data, None)
     return result

@@ -7,8 +7,12 @@
       · 空分类删不掉（旧语义把 0 条当失败）。
     改成持久化分类清单后，必须用**真实 QML 绑定**验证三件事：
       1. 新建分类后侧栏立刻出现（绑定在 vm.categories，notify=presetsChanged）；
-      2. 悬停分类行能露出铅笔按钮（用户找得到入口）；
-      3. 点铅笔真的把 pendingRenameCategory 设成该分类（信号接通了）。
+      2. 悬停分类行能露出行尾「…」（用户找得到入口）；
+      3. 点「…」弹出的菜单里，重命名 / 删除两项真的接上了 pending* 状态。
+
+2026-11-05 改版：入口从「铅笔 + 垃圾桶」两个 18×18 图标合成一个「…」菜单
+（单个入口可发现、可点面积 ≥ 24×24、不靠侧栏底部的说明文案解释）。探针随之
+改为验证「悬停 → 露出 → 点开菜单 → 点菜单项」这条完整链路。
 
 用 QT_QPA_PLATFORM=windows 起真实窗口：offscreen 下 hover 事件不生效。
 """
@@ -129,50 +133,101 @@ def main() -> int:
     if row is None:
         problems.append("新建分类后侧栏没有出现该行（绑定没刷新）")
 
-    # 2) 悬停分类行，铅笔按钮应可见
+    # 2) 悬停分类行，行尾「…」应从「不可见（opacity 0）」变成「可见」
     row = find_by_prop(wb, "label", "促销卡券")
     if row is None:
         problems.append("找不到「促销卡券」分类行")
     else:
-        QTest.mouseMove(win, center_in_window(row, win))
-        QTest.qWait(200)
-
-        def find_row_action(icon_name):
-            """找该行内的操作图标（图标必须落在这一行的横向范围内）。"""
+        def find_more_trigger():
+            """找该行内的「…」图标（图标必须落在这一行的横向与纵向范围内）。"""
             for item in walk(wb):
                 try:
-                    if item.property("iconName") != icon_name or not item.isVisible():
+                    if item.property("iconName") != "ellipsis":
                         continue
                     origin = item.mapToItem(row, QPointF(0, 0))
-                    if -2 <= origin.x() <= row.width() + 2:
+                    if (-2 <= origin.x() <= row.width() + 2
+                            and -4 <= origin.y() <= row.height() + 4):
                         return item
                 except Exception:  # noqa: BLE001
                     continue
             return None
 
-        # 3) 垃圾桶必须点得动。原先整行 MouseArea 声明在 RowLayout 之后，
-        #    盖住了两个按钮 —— 点垃圾桶只会切换分类，看起来「没反应」。
-        trash = find_row_action("trash-2")
-        if trash is None:
-            problems.append("悬停分类行后删除按钮没出现")
-        else:
-            QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, center_in_window(trash, win))
-            QTest.qWait(200)
-            if str(wb.property("pendingDeleteCategory") or "") != "促销卡券":
-                problems.append("点垃圾桶没有进入删除确认（按钮被整行点击层挡住）")
-            wb.setProperty("pendingDeleteCategory", "")
-            QTest.qWait(100)
+        def trigger_opacity():
+            icon = find_more_trigger()
+            if icon is None:
+                return -1.0
+            # 「…」的显隐做在 IconButton 自己身上（外层 Item 常驻占位）
+            try:
+                value = icon.property("opacity")
+                if value is None and icon.parentItem() is not None:
+                    value = icon.parentItem().property("opacity")
+                return float(value) if value is not None else -1.0
+            except Exception:  # noqa: BLE001
+                return -1.0
 
-        # 4) 铅笔同理
-        pencil = find_row_action("pencil")
-        if pencil is None:
-            problems.append("悬停分类行后铅笔按钮没出现（用户找不到重命名入口）")
+        resting_opacity = trigger_opacity()
+        if resting_opacity < 0:
+            problems.append("分类行里找不到行尾「…」入口")
+        elif resting_opacity > 0.1:
+            problems.append(f"未悬停时「…」不应可见，实际 opacity={resting_opacity}")
+
+        QTest.mouseMove(win, center_in_window(row, win))
+        QTest.qWait(300)
+        if 0 <= resting_opacity and trigger_opacity() < 0.9:
+            problems.append("悬停分类行后「…」没有出现（用户找不到重命名入口）")
+
+        def click_menu_item(label):
+            """点开菜单后，在弹层里点指定文字的菜单项。"""
+            menu_item = None
+            for item in walk(win.contentItem()):
+                try:
+                    if item.property("text") == label and item.isVisible():
+                        menu_item = item
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+            if menu_item is None:
+                return False
+            QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier,
+                             center_in_window(menu_item, win))
+            QTest.qWait(250)
+            return True
+
+        def open_row_menu():
+            icon = find_more_trigger()
+            if icon is None:
+                return False
+            QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier,
+                             center_in_window(icon, win))
+            QTest.qWait(250)
+            return True
+
+        # 3) 点「…」→ 菜单 →「重命名分类…」必须接上 pendingRenameCategory。
+        #    原先整行 MouseArea 声明在 RowLayout 之后，盖住了行尾按钮 ——
+        #    点它只会切换分类，看起来「没反应」。这条断言守的就是那个回归。
+        if open_row_menu():
+            if not click_menu_item("重命名分类…"):
+                problems.append("「…」点开后没有出现「重命名分类…」菜单项")
+            elif str(wb.property("pendingRenameCategory") or "") != "促销卡券":
+                problems.append(
+                    "点「重命名分类…」后 pendingRenameCategory 应为「促销卡券」，"
+                    f"实际「{wb.property('pendingRenameCategory')}」")
         else:
-            QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, center_in_window(pencil, win))
-            QTest.qWait(200)
-            pending = str(wb.property("pendingRenameCategory") or "")
-            if pending != "促销卡券":
-                problems.append(f"点铅笔后 pendingRenameCategory 应为「促销卡券」，实际「{pending}」")
+            problems.append("点不到行尾「…」入口")
+
+        wb.setProperty("pendingRenameCategory", "")
+        QTest.qWait(100)
+
+        # 4) 同一条链路验证删除项
+        if open_row_menu():
+            if not click_menu_item("删除分类…"):
+                problems.append("「…」点开后没有出现「删除分类…」菜单项")
+            elif str(wb.property("pendingDeleteCategory") or "") != "促销卡券":
+                problems.append(
+                    "点「删除分类…」后 pendingDeleteCategory 应为「促销卡券」，"
+                    f"实际「{wb.property('pendingDeleteCategory')}」")
+        wb.setProperty("pendingDeleteCategory", "")
+        QTest.qWait(100)
 
     hard_warnings = [w for w in warnings if "PresetWorkbench.qml" in w]
     if hard_warnings:
@@ -185,7 +240,7 @@ def main() -> int:
     if problems:
         print("FAIL: " + "；".join(problems))
         return 1
-    print("OK: 新建分类即时出现、悬停露出铅笔、点击进入重命名")
+    print("OK: 新建分类即时出现、悬停露出「…」、菜单接通重命名与删除")
     return 0
 
 

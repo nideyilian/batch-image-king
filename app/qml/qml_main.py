@@ -420,6 +420,21 @@ def main(app=None, on_ready=None) -> int:
     engine.rootContext().setContextProperty("legacyTools", legacy_tools)
     engine.rootContext().setContextProperty("updateManager", update_manager)
 
+    # ---- 首屏模式：在 load 之前就定下来，避免"先渲染编辑器再盖住" ----
+    #
+    # 原来首页是靠 `QTimer.singleShot(80, ...)` 在加载后切过去的，于是每次启动
+    # 都先完整渲染一遍编辑器（含"没有打开的文档"空态页），80ms 后才被预设库盖住。
+    # 用户能看到明显的一次闪动。
+    #
+    # 现在把判定提前到 QML 加载之前：无参数启动直接就是 home 模式，
+    # 首帧即首页，编辑器那一帧根本不存在。
+    #
+    # 判定逻辑与 `open_debug_overlays` 用的是同一个 `wants_initial_document`，
+    # 两处必须一致 —— 不一致就会出现"QML 以为是编辑器、80ms 后又被切走"。
+    initial_mode = "editor" if (wants_initial_document(args) or args.open_path) else "home"
+    engine.rootContext().setContextProperty("initialAppMode", initial_mode)
+    debug(f"initial app mode: {initial_mode}")
+
     qml_path = qml_dir / "Main.qml"
     debug(f"loading {qml_path}")
     engine.load(QUrl.fromLocalFile(str(qml_path)))

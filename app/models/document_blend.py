@@ -251,27 +251,28 @@ class Blender:
     
     @staticmethod
     def _blend_hue(bottom, top, opacity):
-        """色相混合模式"""
-        # 简化实现，返回顶层
-        return Image.alpha_composite(bottom, top)
-    
+        """色相混合模式。
+
+        **历史**：这里原本是"简化实现，返回顶层"，直接 ``alpha_composite``，
+        等于 normal 且忽略 opacity。UI 下拉框却暴露了"色相"选项，
+        用户选了完全没有效果。2026-11-12 改为走统一混合器。
+        """
+        return Blender._blend_via_unified(bottom, top, opacity, 'hue')
+
     @staticmethod
     def _blend_saturation(bottom, top, opacity):
-        """饱和度混合模式"""
-        # 简化实现，返回顶层
-        return Image.alpha_composite(bottom, top)
-    
+        """饱和度混合模式（原为简化实现，见 ``_blend_hue`` 的说明）。"""
+        return Blender._blend_via_unified(bottom, top, opacity, 'saturation')
+
     @staticmethod
     def _blend_color(bottom, top, opacity):
-        """颜色混合模式"""
-        # 简化实现，返回顶层
-        return Image.alpha_composite(bottom, top)
-    
+        """颜色混合模式（原为简化实现，见 ``_blend_hue`` 的说明）。"""
+        return Blender._blend_via_unified(bottom, top, opacity, 'color')
+
     @staticmethod
     def _blend_luminosity(bottom, top, opacity):
-        """明度混合模式"""
-        # 简化实现，返回顶层
-        return Image.alpha_composite(bottom, top)
+        """明度混合模式（原为简化实现，见 ``_blend_hue`` 的说明）。"""
+        return Blender._blend_via_unified(bottom, top, opacity, 'luminosity')
     
     @staticmethod
     def _apply_opacity(image, opacity):

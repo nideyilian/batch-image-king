@@ -15,6 +15,34 @@ import pytest
 
 from app.utils import updater
 
+
+@pytest.fixture
+def no_signing_key(monkeypatch, tmp_path):
+    """把「本机完全没有私钥」这个前提显式造出来。
+
+    ## 为什么需要它
+
+    `build.py::_find_signing_key()` 会按顺序查四处：
+      1. `BTPW_SIGNING_KEY` 环境变量
+      2. 当前目录 `update_private_key.txt`
+      3. 仓库根 `update_private_key.txt`
+      4. `~/批图王签名密钥/update_private_key.txt`   ← 2026-11-13 补
+
+    第 4 条加上之后，**本机开发者的 home 里通常真有私钥**，
+    于是「无密钥」的测试会意外走到签名成功分支 —— 断言就假失败了。
+
+    这个 fixture 把 home 指到临时空目录，保证「真的找不到」。
+    """
+    import build as build_mod
+
+    empty_home = tmp_path / "empty_home"
+    empty_home.mkdir()
+    monkeypatch.setattr(build_mod.Path, "home", staticmethod(lambda: empty_home))
+    monkeypatch.setenv("BTPW_SIGNING_KEY", str(tmp_path / "no_such_key.txt"))
+    monkeypatch.setattr(build_mod, "REPO_ROOT", tmp_path / "no_repo")
+    monkeypatch.chdir(tmp_path)
+    return empty_home
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # ---------------------------------------------------------------------------
@@ -870,3 +898,195 @@ def test_consume_update_result_ignores_success_marker(tmp_path, monkeypatch):
     vm.consumeUpdateResult()
     assert finished == []
     assert not marker.exists()
+
+
+def test_write_manifest_keeps_signed_file_when_no_key(tmp_path, no_signing_key):
+    """没私钥时不能把已签名的清单覆盖成未签名版本。
+
+    2026-11-13 踩过的坑：本地 `python build.py` 没有私钥，原实现无条件重写
+    `update/update.json`，把仓库里那份已签名清单洗成了未签名版本 ——
+    `test_committed_update_manifest_has_valid_signature` 立刻红掉；
+    万一提交，全体已升级客户端会因为验签失败而**静默收不到更新**。
+
+    现在要求：目标文件已带签名 + 本次没签上 → 保留原文件。
+    """
+    import json
+
+    import build as build_mod
+
+    manifest = tmp_path / "update" / "update.json"
+    manifest.parent.mkdir(parents=True)
+    signed = {
+        "version": "1.0.0",
+        "download_url": "https://example.invalid/a.exe",
+        "signature": "AAAA",
+        "signature_algorithm": "ed25519",
+    }
+    manifest.write_text(json.dumps(signed), encoding="utf-8")
+
+    build_mod.REPO_ROOT = tmp_path  # 让清单写到 tmp，不动真实仓库
+
+    build_mod.write_update_manifest("2.0.0")
+
+    kept = json.loads(manifest.read_text(encoding="utf-8"))
+    assert kept["version"] == "1.0.0", "已签名清单被未签名内容覆盖了"
+    assert kept["signature"] == "AAAA"
+
+
+def test_release_gate_blocks_build_without_key(monkeypatch, no_signing_key):
+    """没有私钥、也没声明本地自用包时，打包必须中止。
+
+    2026-11-13 加的发布门禁。守的是这条链：没私钥 → 清单没签名 →
+    客户端验签失败 → **静默认为「已是最新版本」**。
+    用户永远收不到更新，发版的人却以为发出去了。
+
+    前提由 `no_signing_key` fixture 构造（包括屏蔽 home 密钥目录）。
+    """
+    import build as build_mod
+
+    monkeypatch.delenv("BTPW_SKIP_UPDATE_MANIFEST", raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        build_mod._check_release_signing_key()
+    assert exc.value.code == 1
+
+
+def test_release_gate_allows_local_build(monkeypatch):
+    """声明了本地自用包就该放行（不动线上清单）。"""
+    import build as build_mod
+
+    monkeypatch.setenv("BTPW_SKIP_UPDATE_MANIFEST", "1")
+    monkeypatch.setenv("BTPW_SIGNING_KEY", "/nonexistent/no_such_key.txt")
+    build_mod._check_release_signing_key()  # 不抛就算过
+
+
+def test_release_gate_allows_signed_build(monkeypatch):
+    """有配对私钥就放行。
+
+    注意：现在门禁会校验「私钥 ↔ 内置公钥」是否配对，
+    所以不能随便造一个 dummy 文件 —— 必须用本机那把真钥匙。
+    """
+    import build as build_mod
+
+    real_key = build_mod._find_signing_key()
+    if real_key is None:
+        pytest.skip("本机没有签名私钥")
+
+    monkeypatch.delenv("BTPW_SKIP_UPDATE_MANIFEST", raising=False)
+    monkeypatch.setenv("BTPW_SIGNING_KEY", str(real_key))
+    build_mod._check_release_signing_key()  # 不抛就算过
+
+
+# ==================== 私钥定位与配对校验 ====================
+#
+# 2026-11-13：上一轮误判「本机没有私钥」，实际一直在
+# `~/批图王签名密钥/update_private_key.txt`。原因是 build.py 的查找
+# 只覆盖「当前目录 + 仓库根」，没查用户目录下的固定密钥目录。
+
+
+def test_find_signing_key_covers_home_key_dir(monkeypatch, tmp_path):
+    """必须能找到 `~/批图王签名密钥/update_private_key.txt`。
+
+    私钥不进仓库（.gitignore 屏蔽，正确），但发版人一直放在这个
+    项目外目录里。只查项目根 = 每次都「找不到私钥」，只能靠记性
+    手动设 BTPW_SIGNING_KEY，迟早漏。
+    """
+    import build as build_mod
+
+    fake_home = tmp_path / "home"
+    key_dir = fake_home / "批图王签名密钥"
+    key_dir.mkdir(parents=True)
+    (key_dir / "update_private_key.txt").write_text("dummy", encoding="utf-8")
+
+    monkeypatch.setattr(build_mod.Path, "home", staticmethod(lambda: fake_home))
+    # 排除环境变量与当前目录的干扰
+    monkeypatch.delenv("BTPW_SIGNING_KEY", raising=False)
+    monkeypatch.setattr(build_mod, "REPO_ROOT", tmp_path / "no_repo")
+    monkeypatch.chdir(tmp_path)
+
+    found = build_mod._find_signing_key()
+    assert found is not None, "没找到 home 密钥目录里的私钥"
+    assert found == key_dir / "update_private_key.txt"
+
+
+def test_env_var_takes_priority_over_home(monkeypatch, tmp_path):
+    """`BTPW_SIGNING_KEY` 优先于默认目录（便于 CI / 多把钥匙切换）。"""
+    import build as build_mod
+
+    explicit = tmp_path / "explicit_key.txt"
+    explicit.write_text("dummy", encoding="utf-8")
+    monkeypatch.setenv("BTPW_SIGNING_KEY", str(explicit))
+
+    assert build_mod._find_signing_key() == explicit
+
+
+def test_private_key_mismatch_is_rejected(monkeypatch, tmp_path):
+    """私钥与内置公钥不配对时必须拒绝签名。
+
+    用错私钥签出来的清单**语法完全合法**，客户端却验签失败，
+    然后静默认为「已是最新版本」—— 用户永远收不到更新且没有报错。
+    这是最难排查的一类故障，必须在签名前拦下。
+    """
+    import base64
+
+    import build as build_mod
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    fresh = Ed25519PrivateKey.generate()
+    raw = fresh.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    key = tmp_path / "update_private_key.txt"
+    key.write_text(base64.b64encode(raw).decode(), encoding="utf-8")
+
+    assert not build_mod._private_key_matches_public_key(key), "新生成的私钥不该匹配内置公钥"
+
+    # 配对校验属于「发布策略」，由门禁把关（签名函数本身只管机械地签）
+    monkeypatch.setenv("BTPW_SIGNING_KEY", str(key))
+    monkeypatch.delenv("BTPW_SKIP_UPDATE_MANIFEST", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        build_mod._check_release_signing_key()
+    assert exc.value.code == 1, "用不配对的私钥必须被门禁拦住"
+
+
+def test_real_key_signs_and_verifies():
+    """若本机存在配对私钥，签出来的清单必须能被内置公钥验签通过。"""
+    import build as build_mod
+    from app.utils.updater_signature import verify_manifest
+
+    key = build_mod._find_signing_key()
+    if key is None:
+        pytest.skip("本机没有签名私钥")
+
+    payload = {
+        "version": "1.4.2",
+        "download_url": "https://example.invalid/a.exe",
+        "installer_url": "https://example.invalid/s.exe",
+        "published_at": "2026-11-13",
+    }
+    signed = build_mod._sign_manifest_payload(dict(payload))
+    assert "signature" in signed, f"用 {key} 没能签出清单"
+    verify_manifest(signed)  # 不抛就算通过
+
+
+def test_release_state_is_visible_in_normal_mode():
+    """发版关键状态（签名 / 发布门禁 / 更新清单）必须能打印出来。
+
+    背景：`safe_print` 只放行「错误 / 失败」等关键词，其余静默 ——
+    这对高频渲染路径是对的，但导致「签名成功」一声不吭，「签名失败」
+    反而看得见，正好反了。发版的人无法确认清单到底签上没有，
+    只能事后去翻 json。
+    """
+    from app.utils.print_utils import _should_print
+
+    # 必须可见
+    assert _should_print("发布门禁通过：将用 xxx 签名更新清单")
+    assert _should_print("更新清单已签名: abc123...")
+    assert _should_print("[发布] 本地自用包模式")
+
+    # 高频渲染噪音仍需抑制
+    assert not _should_print("渲染完成 100 帧")
+    assert not _should_print("preview cache hit")

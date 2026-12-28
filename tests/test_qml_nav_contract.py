@@ -40,7 +40,7 @@ TOP_LEVEL_ACTIONS = (
     ("图层", "workspace.addEmptyImageLayer"),
     ("文字", "textLayerDialog.openFresh"),
     ("异形", "shapedLayerDialog.openFresh"),
-    ("预设中心", "window.openProjectPresetDrawer"),
+    ("预设库", "window.openProjectPresetDrawer"),
     ("更多命令", "commandMenu.popup"),
 )
 
@@ -358,13 +358,17 @@ def test_logo_acts_as_home_button_in_editor_mode():
 
 @pytest.mark.unit
 def test_preset_workbench_shows_same_brand_mark():
-    """工作台是整页覆盖层（z:900），会盖住顶栏——它自己必须有同样的品牌标识，
+    """预设库是整页覆盖层（z:900），会盖住顶栏——它自己必须有同样的品牌标识，
     否则「LOGO 在两种模式下都出现」不成立。
+
+    命名（2026-11-16）：这个页面历史上被叫过四个名字 —— 顶栏「预设中心」、
+    页面标题「预设工作台」、旧抽屉「项目预设」、快捷键注释「预设中心」。
+    同一个东西四个名字是最容易让人迷路的地方，已统一为「预设库」。
     """
 
     workbench = (QML_ROOT / "components" / "PresetWorkbench.qml").read_text(encoding="utf-8")
 
     assert 'text: "批图王"' in workbench
-    assert 'text: "预设工作台"' in workbench
+    assert 'text: "预设库"' in workbench
     # 工作台自己已有返回编辑器的出口，不需要再来一个首页按钮。
     assert 'tooltip: "返回编辑器（Esc）"' in workbench

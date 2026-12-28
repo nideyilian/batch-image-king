@@ -1,12 +1,12 @@
 {
-  "version": "1.4.2",
-  "release_notes": "批图王 v1.4.2\n请查看仓库更新日志了解本次更新内容。",
-  "download_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.4.2/batch-image-king.exe",
-  "installer_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.4.2/batch-image-king-setup.exe",
+  "version": "1.5.0",
+  "release_notes": "批图王 v1.5.0\n新增：自动抠图拆分素材（选文件夹 → 自动抠图 → 拆成多个图层）\n修复：打开时预设库空白\n修复：启动闪退（字体解析并发崩溃）\n修复：撤销会改变视图位置；画布拖动图层无法撤销\n注意：安装包体积约 309MB（含抠图模型 168MB）",
+  "download_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.5.0/batch-image-king.exe",
+  "installer_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.5.0/batch-image-king-setup.exe",
   "required": false,
-  "published_at": "2026-11-04",
+  "published_at": "2026-11-18",
   "sha256": "a04758220a11e90ded5cb06b9f732694ffd5c6213846847941c9bdf43e3a5855",
   "installer_sha256": "5e9de0089515e87a5e503c9c1799fecdb7ca50bbdfc44e8cecea157a75cca6c9",
-  "signature": "R5VO5CkbKyxFOnRJexWRvR3Ay34RTucVGQyQGkEmkIZRnBfHSdlxjVXpOgd7befh3TGVsyVh3UYGizvFtiVGAw==",
+  "signature": "",
   "signature_algorithm": "ed25519"
 }

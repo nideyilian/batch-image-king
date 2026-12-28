@@ -19,6 +19,17 @@ from .workspace_vm_shared import _PreviewTask, _pil_to_qimage
 
 
 class WorkspacePreviewMixin:
+    @Slot(result=bool)
+    def resetGeometryGestureBaseline(self) -> bool:
+        """复位「本轮拖动手势是否已记基线」标记。
+
+        画布拖动被取消（Esc / onCanceled）时由 QML 调用。
+        不复位的话，下一次拖动的 `previewLiveGeometry` 会认为本轮已记过基线
+        而跳过补录 → 那次拖动又变成不可撤销（2026-11-16 bug 的复发路径）。
+        """
+        self._geometry_gesture_baseline_done = False
+        return True
+
     @Slot(float, float, float, float, result=bool)
     def previewLiveGeometry(self, x: float, y: float, width: float, height: float) -> bool:
         """拖动过程中的画面跟随：把临时几何写进选中图层并立刻要一帧低质量预览。
@@ -30,7 +41,55 @@ class WorkspacePreviewMixin:
 
         松手时仍由 ``commitTransform`` 走一次 ``applySelectedGeometry``
         完成正式的落盘与历史记录。
+
+        ## 🔴 2026-11-16 修的 bug：拖动画布图层完全无法撤销
+
+        **问题现象**：在画布上拖着图层走，松手后 Ctrl+Z / 撤销菜单是灰的。
+
+        **根因**：两段逻辑对「值已经一样了」的处理撞在一起：
+
+        1. 拖动中 ``previewLiveGeometry`` 已经把图层几何**改成最终位置**（不写历史）
+        2. 松手时 ``commitTransform`` 调 ``applySelectedGeometry`` →
+           ``_set_layer_attrs`` 里：
+           ```python
+           effective_changes = {k: v for k, v in changes.items()
+                                if getattr(layer, k) != v}
+           if not effective_changes:
+               return True      # ← 值已相同，直接返回，历史一条都不写
+           ```
+
+        于是**整条历史是空的**（`get_history_count() == 0`），撤销按钮自然是灰的。
+        实测复现：起始 x=10，拖到 x=90，松手后历史仍为 0，canUndo=False。
+
+        **修法**：拖动**开始前**补一份基线快照。
+
+        用一个「手势代次」标记（``_geometry_gesture_active``）：
+        * 第一次 ``previewLiveGeometry`` 时，如果这一轮还没有基线，就先
+          ``save_state`` 存一份**当前（拖动起点）**状态，然后清标记
+        * 松手时 ``applySelectedGeometry`` 即使判定"值没变"，历史里也已经有了
+          「拖动前」这一条，撤销即可回到起点
+        * 手势结束后由 ``commitTransform`` / ``cancelTransform`` 复位标记
+
+        为什么不直接改成「值没变也写历史」：那会把每次单击（没有真正拖动）
+        也写成一条历史，撤销栈迅速被空操作占满。
         """
+        # ---- 补拖动基线 ----
+        #
+        # 只在「本轮手势还没记过基线」时做一次。
+        # `getattr` 兜底：mixin 可能被单独实例化（测试里），不依赖主类初始化顺序。
+        if not getattr(self, "_geometry_gesture_baseline_done", False):
+            try:
+                # 无条件存一份「拖动前」。
+                #
+                # save_state 内部会自己判断：与栈顶状态完全一致就跳过（见
+                # DocumentHistory.save_state 的"同一状态不必重复入栈"分支），
+                # 所以即使上一操作刚存过同内容快照，这里也不会产生重复条目。
+                # 不必在这里自己判 get_history_count()——那个判断在"拖动前
+                # 恰好有其他来源入栈"的场景会漏掉本次基线。
+                self._document.save_state("拖动前")
+                self._geometry_gesture_baseline_done = True
+            except Exception:  # noqa: BLE001 - 历史补录失败不该拦住拖动
+                pass
         # 几何写入与「是否自动渲染」无关：关掉预览时也要能拖动。
         # 只有末尾决定要不要丢一帧渲染时才看 _auto_render。
         indices = [

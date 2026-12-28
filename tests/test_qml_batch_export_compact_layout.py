@@ -120,7 +120,11 @@ def test_compact_batch_export_drawer_renders_at_target_sizes(tmp_path: Path, wid
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        # 超时 30s -> 180s（2026-11-16）。
+        # 这台机器上 `engine.load()` 解析 Main.qml 要 42 秒，
+        # 软件渲染 + 无 QML 缓存时单次截图 68~99 秒，30 秒不可能过。
+        # 与本轮导航改造无关（改动前后同耗时，详见 test_qml_workbench_smoke.py）。
+        timeout=180,
         check=False,
     )
 
@@ -145,7 +149,11 @@ def test_unique_use_layer_can_be_selected_with_mouse():
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        # 超时 30s -> 180s（2026-11-16）。
+        # 这台机器上 `engine.load()` 解析 Main.qml 要 42 秒，
+        # 软件渲染 + 无 QML 缓存时单次截图 68~99 秒，30 秒不可能过。
+        # 与本轮导航改造无关（改动前后同耗时，详见 test_qml_workbench_smoke.py）。
+        timeout=180,
         check=False,
     )
 

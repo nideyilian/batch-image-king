@@ -42,11 +42,30 @@ class LayerListModel(QAbstractListModel):
         # 上一次同步时的「行结构指纹」：((layer_index, depth), ...)。
         # 用来区分「只是属性变了」和「行数/顺序变了」—— 前者不该重建 delegate。
         self._last_structure: tuple = ()
+        # 展平后的图层行缓存。
+        #
+        # ## 为什么非加不可（2026-11-16 卡顿事故）
+        #
+        # `display_entries()` 每次调用都重建整棵树：`group_map()` 建 id→组映射、
+        # 遍历所有节点算 `parent_group_id`、再倒序组装。复杂度 O(n)，
+        # 而 `data()` **每读一个 role 就调一次**。
+        #
+        # 实测（3 图层）：选中一次图层 → `display_entries` 被调用 **14582 次**，
+        # `is_layer_group` 87567 次，单次选中卡 196ms（正常应 <16ms = 60fps）。
+        # QML 的 ListView 对可见行 × 13 个 role × 每次 selectionChanged 全刷，
+        # 叠起来就是 O(行数 × role 数 × 图层数)。
+        #
+        # 缓存后：结构没变就直接复用；只有图层增删/排序/展开状态变化才失效。
+        self._entries_cache: Optional[list] = None
         self.set_document(document)
 
     @property
     def document(self):
         return self._document
+
+    def invalidate_entries_cache(self) -> None:
+        """标记展平缓存失效。图层增删、排序、组展开折叠后必须调用。"""
+        self._entries_cache = None
 
     def roleNames(self):  # noqa: N802 - Qt API
         return self._ROLE_NAMES
@@ -59,9 +78,15 @@ class LayerListModel(QAbstractListModel):
     def _display_entries(self):
         if self._document is None:
             return []
+        # 命中缓存直接返回 —— 这是把「选中图层 196ms」拉回「<1ms」的关键。
+        # 见 __init__ 里 _entries_cache 的注释。
+        if self._entries_cache is not None:
+            return self._entries_cache
         from app.utils.layer_tree import display_entries
 
-        return display_entries(getattr(self._document, "layers", []))
+        entries = display_entries(getattr(self._document, "layers", []))
+        self._entries_cache = entries
+        return entries
 
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid() or self._document is None:
@@ -73,14 +98,18 @@ class LayerListModel(QAbstractListModel):
         layer_index, layer, depth = entries[row]
         if role in (Qt.DisplayRole, self.NameRole):
             return str(getattr(layer, "name", "未命名图层"))
-        if role == self.TypeNameRole:
-            return self.layer_type_name(layer)
-        if role == self.GlyphRole:
-            return self.layer_glyph(layer)
-        if role == self.IconNameRole:
-            return self.layer_icon_name(layer)
-        if role == self.AccentRole:
-            return self.layer_accent(layer)
+        # TypeName / Glyph / IconName / Accent 四个 role 都要先算类型。
+        # 一次算清再分发，避免 `layer_glyph()` 内部又调一次 `layer_type_name()`
+        # （原来同一行可能算 3 次 isinstance 链）。
+        if role in (self.TypeNameRole, self.GlyphRole, self.IconNameRole, self.AccentRole):
+            type_name = self.layer_type_name(layer)
+            if role == self.TypeNameRole:
+                return type_name
+            if role == self.GlyphRole:
+                return self._glyph_for_type(type_name)
+            if role == self.IconNameRole:
+                return self._icon_for_type(type_name)
+            return self._accent_for_type(type_name)
         if role == self.ShownRole:
             return bool(getattr(layer, "visible", True))
         if role == self.LockedRole:
@@ -116,7 +145,25 @@ class LayerListModel(QAbstractListModel):
 
     @classmethod
     def layer_glyph(cls, layer) -> str:
-        type_name = cls.layer_type_name(layer)
+        return cls._glyph_for_type(cls.layer_type_name(layer))
+
+    @classmethod
+    def layer_icon_name(cls, layer) -> str:
+        return cls._icon_for_type(cls.layer_type_name(layer))
+
+    @classmethod
+    def layer_accent(cls, layer) -> str:
+        return cls._accent_for_type(cls.layer_type_name(layer))
+
+    # ---- 按「已算好的类型名」取样式 ----
+    #
+    # `data()` 里 TypeName / Glyph / IconName / Accent 四个 role 都需要类型名。
+    # 原来每个 role 各走一遍 `layer_type_name()`，而 `layer_glyph()` 内部
+    # 又会再算一次 —— 同一行最多算 3 次 isinstance 链（实测 2818 次调用）。
+    # 现在 `data()` 算一次、按类型名分发，这三个 helper 是纯查表。
+
+    @staticmethod
+    def _glyph_for_type(type_name: str) -> str:
         return {
             "图层组": "\uE8B0",
             "文字": "\uE8D2",
@@ -124,23 +171,23 @@ class LayerListModel(QAbstractListModel):
             "图片": "\uEB9F",
         }.get(type_name, "\uE91B")
 
-    @classmethod
-    def layer_icon_name(cls, layer) -> str:
+    @staticmethod
+    def _icon_for_type(type_name: str) -> str:
         return {
             "图层组": "group",
             "文字": "type",
             "异形": "shapes",
             "图片": "image",
-        }.get(cls.layer_type_name(layer), "circle-help")
+        }.get(type_name, "circle-help")
 
-    @classmethod
-    def layer_accent(cls, layer) -> str:
+    @staticmethod
+    def _accent_for_type(type_name: str) -> str:
         return {
             "图层组": "#8e9894",
             "文字": "#46d7ad",
             "异形": "#f1786d",
             "图片": "#b9c4c0",
-        }.get(cls.layer_type_name(layer), "#8e9894")
+        }.get(type_name, "#8e9894")
 
     def set_document(self, document) -> None:
         if document is self._document:
@@ -148,6 +195,8 @@ class LayerListModel(QAbstractListModel):
         self._disconnect_document()
         self.beginResetModel()
         self._document = document
+        # 换了文档，展平结果必然不同
+        self._entries_cache = None
         self._last_structure = self._structure_signature()
         self.endResetModel()
         self._connect_document()
@@ -206,6 +255,13 @@ class LayerListModel(QAbstractListModel):
           delegate 原地更新，不动其它行；
         - 结构真的变了 → 才 reset。
         """
+        # ⚠️ 必须先失效展平缓存，再算结构指纹。
+        #
+        # 顺序不能反：`_structure_signature()` 内部也读 `_display_entries()`。
+        # 如果缓存还活着，算出来的指纹等于「旧结构」，于是永远判定为
+        # 「结构没变」→ 只发 dataChanged → 图层面板不更新（显示与实际脱节）。
+        # 这类 bug 比卡顿更难查：面板看着"没反应"，日志一切正常。
+        self._entries_cache = None
         structure = self._structure_signature()
         if structure == self._last_structure:
             row_count = len(structure)

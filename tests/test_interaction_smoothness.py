@@ -65,30 +65,51 @@ def test_interactive_scale_uses_single_pass_pil_resize():
 
 
 @pytest.mark.unit
-def test_interactive_scale_is_dramatically_faster_than_premultiplied():
-    """同一尺寸下，交互帧缩放必须比 float 预乘路径快一个量级以上。
+def test_interactive_scale_does_not_use_premultiplied_path():
+    """交互帧缩放必须走单次 PIL resize，不能走 float 预乘多通道路径。
 
-    实测基线：760×560 → 675×497，PIL 约 4.3ms，float 预乘约 43.3ms。
-    这里只断言「至少快 3 倍」，给慢机器留余量，同时足以抓住换回旧实现。
+    ## 为什么不再用「速度比例」断言
+
+    这条测试原本断言「交互帧比 `resize_rgba_premultiplied` 快 3 倍」。
+    2026-11-12 编制 Rust 加速时，`resize_rgba_premultiplied` 内部接了
+    Rust 实现（54 项像素对照，最差 55.52 dB），慢路径从 43ms 降到
+    约 5ms，速度比缩到不足 3 倍 —— 断言失效，但**功能完全正常**。
+
+    「快 3 倍」只是「走没走快速路径」的代理指标。加速层上线后这个
+    代理不再成立，所以改成直接验证**调用方式**：交互帧必须只调一次
+    `Image.resize`，且不碰 `resize_rgba_premultiplied`。
+
+    这样无论底层实现多快，测试锁的都是真正的意图。
     """
-    from app.utils.rgba_resampler import resize_rgba_premultiplied
-
     renderer = _Renderer()
     source = Image.new("RGBA", (760, 560), (200, 100, 50, 180))
-    target = (675, 497)
 
-    runs = 5
-    started = time.perf_counter()
-    for _ in range(runs):
-        renderer._scale_layer_for_interactive_preview(source, 0.8889)
-    fast = time.perf_counter() - started
+    calls = []
+    original_resize = Image.Image.resize
 
-    started = time.perf_counter()
-    for _ in range(runs):
-        resize_rgba_premultiplied(source, target, Image.Resampling.BILINEAR)
-    slow = time.perf_counter() - started
+    def spy_resize(self, size, resample=None, *a, **kw):
+        calls.append((self.size, size, resample))
+        return original_resize(self, size, resample, *a, **kw)
 
-    assert fast * 3 < slow, f"交互帧缩放没有走快速路径（fast={fast:.4f}s slow={slow:.4f}s）"
+    Image.Image.resize = spy_resize
+    try:
+        result = renderer._scale_layer_for_interactive_preview(source, 0.8889)
+    finally:
+        Image.Image.resize = original_resize
+
+    assert result.size == (676, 498), f"实际 {result.size}"
+    assert calls, "交互帧缩放没有调用任何 resize"
+    # 每条调用都必须是 BILINEAR —— 出现 LANCZOS/BICUBIC 说明退化到了高质量路径
+    filters = {c[2] for c in calls}
+    assert filters == {Image.Resampling.BILINEAR}, (
+        f"交互帧应用 BILINEAR（快），实际 {filters} —— "
+        "这正是 2026-11-02 定位的 43.3ms 缺陷的形态"
+    )
+    # 源图不能被转成 float 单通道（那是预乘路径的特征：每通道各一次 resize）
+    assert len(calls) <= 2, (
+        f"交互帧缩放调了 {len(calls)} 次 resize，"
+        "预乘路径会对 R/G/B/A 各做一次（4 次以上）"
+    )
 
 
 @pytest.mark.unit

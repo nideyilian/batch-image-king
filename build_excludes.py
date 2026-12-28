@@ -35,8 +35,12 @@ HEAVY_LIBS = [
     "nbformat",
     "nbconvert",
     "sympy",
-    "onnx",
-    "onnxruntime",
+    # ⚠️ 不要排除 onnxruntime / onnx —— 2026-11-17 起自动抠图功能依赖它。
+    #
+    # 「自动抠图拆分素材」（app/utils/auto_cutout.py）走 rembg + U2Net，
+    # 底层是 onnxruntime。排除掉的话打包版一调用抠图就 ImportError，
+    # 而源码环境测试全绿 —— 这类"只有打包版坏"的问题最难查。
+    # 代价：安装包 +约 50MB（onnxruntime 的 DLL）。
     "tensorflow",
     "transformers",
     "accelerate",

@@ -17,8 +17,31 @@ _VERBOSE_LOG = os.environ.get("BTPW_VERBOSE_LOG", "0").strip().lower() in (
     "yes",
     "on",
 )
-_ALWAYS_PRINT_PREFIXES = ("[ERROR]", "[CRITICAL]", "[严重错误]")
+_ALWAYS_PRINT_PREFIXES = (
+    "[ERROR]",
+    "[CRITICAL]",
+    "[严重错误]",
+    "[发布]",
+    # ⚠️ 语义就是「需要注意」，不该被当成噪音吞掉。
+    # 2026-11-13：原本 `⚠️ 未找到签名私钥…` 会被静默过滤 ——
+    # 打包的人以为签名成功，实际发出去的是未签名清单。
+    "⚠️",
+    "⚠",
+)
 _ALWAYS_PRINT_KEYWORDS = ("错误", "失败", "Exception", "Traceback")
+
+# 发版流程的关键状态（2026-11-13 补）。
+#
+# 背景：`safe_print` 只放行「错误 / 失败」，成功信息一律静默 —— 这对高频
+# 渲染路径是对的，但**签名成功与否是发版的决定性信息**。
+# 之前 `_sign_manifest_payload` 成功后一声不吭，打包的人无法确认清单到底
+# 签上了没有，只能事后去翻 json。失败反而能看到（因为含「错误」），
+# 成功看不到 —— 正好反了。
+_RELEASE_STATE_KEYWORDS = (
+    "签名",
+    "发布门禁",
+    "更新清单",
+)
 
 
 def _should_print(message: str, debug: bool = False) -> bool:
@@ -27,7 +50,12 @@ def _should_print(message: str, debug: bool = False) -> bool:
     if debug:
         return False
     text = str(message)
-    return text.startswith(_ALWAYS_PRINT_PREFIXES) or any(keyword in text for keyword in _ALWAYS_PRINT_KEYWORDS)
+    if text.startswith(_ALWAYS_PRINT_PREFIXES):
+        return True
+    if any(keyword in text for keyword in _ALWAYS_PRINT_KEYWORDS):
+        return True
+    # 发版状态：成功也要可见，否则无法确认清单签没签上
+    return any(keyword in text for keyword in _RELEASE_STATE_KEYWORDS)
 
 
 def safe_print(*args, file=sys.stdout, sep=" ", end="\n", flush=False, debug=False):

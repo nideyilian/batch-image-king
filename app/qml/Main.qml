@@ -63,9 +63,34 @@ ApplicationWindow {
         return false
     }
     property bool _editableInputHasFocus: _activeFocusIsEditable()
+
+    // ---- 编辑器的输入总闸 ----
+    //
+    // ## 为什么需要这样一个聚合门控
+    //
+    // 工作台（`presetWorkbenchVisible`）是盖在编辑器上的整页浮层。
+    // 原来**没有任何**快捷键检查它：所有 `Shortcut` 都是窗口级的，
+    // `workspaceArea.enabled` 只看 `operationsBlocked`。
+    //
+    // 实测后果（工作台打开时按键直达身后看不见的编辑器）：
+    //   Delete → 删掉看不见的图层
+    //   Ctrl+S → 保存看不见的文档
+    //   Ctrl+Z → 撤销看不见的操作
+    //   Ctrl+W → 关掉看不见的标签
+    // 这类"看不见的破坏"是最难排查的一类故障。
+    //
+    // 现在把「编辑器是否接受输入」收敛成单一属性，所有编辑器相关快捷键
+    // 都从它派生 —— 将来再加浮层页面时只需改这一处，不用逐个补门控。
+    //
+    // ⚠️ `Ctrl+N` / `Ctrl+Q` / `Ctrl+Shift+P`（打开工作台）这三个**不**受它约束：
+    //   它们全局有效，见下方各自的 enabled。
+    readonly property bool editorInputEnabled: !presetWorkbenchVisible
+
     property bool layerShortcutsEnabled: hasOpenDocument && !selectedTextEditor.editing
                                           && !workspace.operationsBlocked && !_editableInputHasFocus
+                                          && editorInputEnabled
     property bool toolShortcutsEnabled: !selectedTextEditor.editing && !_editableInputHasFocus
+                                        && editorInputEnabled
     property string pendingCloseTitle: ""
     property int contextDocumentIndex: -1
     property bool updateBannerDismissed: false
@@ -150,7 +175,16 @@ ApplicationWindow {
 
     function showToast(message) {
         toastMessage = message
-        toast.opacity = 1
+        // 两份 Toast 二选一显示：工作台打开时用顶层那份（否则会被工作台盖住），
+        // 编辑器模式用画布底部那份（位置更贴近操作区域）。
+        // toastTimer 给两份共用，保证同时消失。
+        if (presetWorkbenchVisible) {
+            toast.opacity = 0
+            globalToast.opacity = 1
+        } else {
+            globalToast.opacity = 0
+            toast.opacity = 1
+        }
         toastTimer.restart()
     }
 
@@ -293,18 +327,66 @@ ApplicationWindow {
             multiTabExportDrawer.open()
     }
 
-    // 预设工作台（整页三栏）。原右侧抽屉已由工作台取代；
-    // 抽屉本身保留在文件中作为回退入口（见 openProjectPresetDrawerLegacy）。
-    property bool presetWorkbenchVisible: false
+    // ================= 应用模式：单一状态源 =================
+    //
+    // ## 为什么需要它
+    //
+    // 原来只有 `presetWorkbenchVisible: bool` 一个开关，而编辑器始终存在、始终可交互。
+    // 于是每个新功能都得自己判断「现在是不是在工作台」，漏一个就出一次事故
+    // （Delete 删掉看不见的图层就是一例）。这是「越加越乱」的结构性原因。
+    //
+    // 现在把「当前在哪个页面」收敛成唯一状态 `appMode`：
+    //
+    //     "home"    -> 预设库（首页），编辑器完全不参与输入
+    //     "editor"  -> 编辑器，预设库隐藏
+    //
+    // 两个模式**互斥**：非活动模式的输入由 `editorInputEnabled` / 遮罩层统一挡住，
+    // 不再靠每个功能各自加 enabled。
+    //
+    // ⚠️ `presetWorkbenchVisible` 保留为**只读别名**（不是第二个真值）：
+    //   历史代码、Python 侧的 `setProperty`、4 处测试仍在用它。
+    //   写它不会有反应，必须调 open/close 函数 —— 这样避免"两个变量各说各话"。
+    readonly property string appMode: _appMode
 
-    function openProjectPresetDrawer() {
+    // 真值。用 string 而不是 enum：QML 里跨文件传 enum 容易在 Python setProperty
+    // 时变成 int，多一处隐式转换就多一个 bug 来源。
+    //
+    // 初值来自 Python 侧在 `engine.load()` **之前**注入的 `initialAppMode`：
+    //   - 无参数双击启动 → "home"（首帧就是预设库，不闪编辑器）
+    //   - 带 --open / --demo / --screenshot 等 → "editor"
+    // 读取时用 typeof 兜底：单独跑 `python -m app.qml.qml_main` 或测试里
+    // 直接 load Main.qml 时没有这个上下文属性，不能因此报错。
+    property string _appMode: (typeof initialAppMode !== "undefined" && initialAppMode)
+                              ? String(initialAppMode) : "editor"
+
+    // 兼容别名：只读，永真值跟随 appMode。
+    readonly property bool presetWorkbenchVisible: _appMode === "home"
+
+    // 工作台里有没有二级弹窗开着（确认框 / 右键菜单 / 重命名框）。
+    // 窗口级 Esc 靠它区分「关弹窗」和「退出工作台」。
+    //
+    // ⚠️ 不要写 `bool(...)` —— QML 里没有这个函数（那是 Python 写法），
+    // 运行时会 `ReferenceError: bool is not defined`。三元式 + 声明类型足够。
+    readonly property bool workbenchHasOpenPopup: presetWorkbench
+                                                  ? presetWorkbench.hasOpenPopup
+                                                  : false
+
+    function enterHomeMode() {
         if (workspace.operationsBlocked)
             return
-        presetWorkbenchVisible = true
+        _appMode = "home"
+    }
+
+    function enterEditorMode() {
+        _appMode = "editor"
+    }
+
+    function openProjectPresetDrawer() {
+        window.enterHomeMode()
     }
 
     function closeProjectPresetWorkbench() {
-        presetWorkbenchVisible = false
+        window.enterEditorMode()
     }
 
     function openProjectPresetDrawerLegacy() {
@@ -662,15 +744,23 @@ ApplicationWindow {
     // ============================================================
 
     // --- 1. 文件 / 历史 --------------------------------------------------
+    //
+    // `window.editorInputEnabled` = 工作台没打开。开头这几个都直接动文档/历史，
+    // 在工作台里按下去会改到身后看不见的东西，所以必须门控。
+    //
+    // 例外（**故意不加门控**）：
+    //   Ctrl+N  —— 新建画布在工作台里也该能用（建完会自动切到编辑器，见 openNewCanvasDialog 的实现）
+    //   Ctrl+O  —— 打开文件同理，用户可能想从工作台直接开一张
+    //   Ctrl+Q  —— 退出应用，任何时候都该有效
     Shortcut { sequence: "Ctrl+N";        enabled: !workspace.operationsBlocked;                         onActivated: window.openNewCanvasDialog() }
     Shortcut { sequence: "Ctrl+O";        onActivated: openDialog.open() }
-    Shortcut { sequence: "Ctrl+S";        enabled: window.hasOpenDocument;                                  onActivated: workspace.hasFilePath ? workspace.saveDocument() : saveDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+S";  enabled: window.hasOpenDocument;                                  onActivated: saveDialog.open() }
-    Shortcut { sequence: "Ctrl+W";        enabled: window.hasOpenDocument;                                  onActivated: workspaceSessions.requestClose(workspaceSessions.activeIndex) }
-    Shortcut { sequence: "Ctrl+Z";        enabled: workspace.canUndo;                                        onActivated: workspace.undo() }
-    Shortcut { sequence: "Ctrl+Shift+Z";  enabled: workspace.canRedo;                                        onActivated: workspace.redo() }   // PS 标准重做
-    Shortcut { sequence: "Ctrl+Y";        enabled: workspace.canRedo;                                        onActivated: workspace.redo() }   // Windows 兼容别名
-    Shortcut { sequence: "Ctrl+Alt+Z";    enabled: workspace.canUndo;                                        onActivated: workspace.undo() }   // PS「后退一步」别名
+    Shortcut { sequence: "Ctrl+S";        enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspace.hasFilePath ? workspace.saveDocument() : saveDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+S";  enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: saveDialog.open() }
+    Shortcut { sequence: "Ctrl+W";        enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspaceSessions.requestClose(workspaceSessions.activeIndex) }
+    Shortcut { sequence: "Ctrl+Z";        enabled: workspace.canUndo && window.editorInputEnabled;           onActivated: workspace.undo() }
+    Shortcut { sequence: "Ctrl+Shift+Z";  enabled: workspace.canRedo && window.editorInputEnabled;           onActivated: workspace.redo() }   // PS 标准重做
+    Shortcut { sequence: "Ctrl+Y";        enabled: workspace.canRedo && window.editorInputEnabled;           onActivated: workspace.redo() }   // Windows 兼容别名
+    Shortcut { sequence: "Ctrl+Alt+Z";    enabled: workspace.canUndo && window.editorInputEnabled;           onActivated: workspace.undo() }   // PS「后退一步」别名
 
     // --- 2. 图层编辑（Photoshop 核心语义区 —— 应用专属功能严禁占用） ---
     Shortcut { sequence: "Ctrl+C";        enabled: window.layerShortcutsEnabled;                             onActivated: legacyTools.copySelectedLayers() }
@@ -695,13 +785,13 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Up";       enabled: window.layerShortcutsEnabled && workspace.canMoveLayerForward;  onActivated: workspace.moveSelectedLayer("forward") }  // 兼容别名
 
     // --- 3. 视图（Ctrl+R 还给 PS 标尺，Alt+Ctrl+C=修改画布尺寸） ---
-    Shortcut { sequence: "Ctrl+R";        enabled: window.hasOpenDocument;                                   onActivated: workspace.toggleRulers() }   // PS:切换标尺
-    Shortcut { sequence: ";";             enabled: window.hasOpenDocument;                                   onActivated: workspace.toggleGuides() }   // PS:切换参考线（保留简洁形式）
-    Shortcut { sequence: "Ctrl++";        enabled: window.hasOpenDocument;                                   onActivated: workspace.setZoomFactor(workspace.zoomFactor * 1.1) }
-    Shortcut { sequence: "Ctrl+-";        enabled: window.hasOpenDocument;                                   onActivated: workspace.setZoomFactor(workspace.zoomFactor / 1.1) }
-    Shortcut { sequence: "Ctrl+0";        enabled: window.hasOpenDocument;                                   onActivated: workspace.resetView() }
+    Shortcut { sequence: "Ctrl+R";        enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspace.toggleRulers() }   // PS:切换标尺
+    Shortcut { sequence: ";";             enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspace.toggleGuides() }   // PS:切换参考线（保留简洁形式）
+    Shortcut { sequence: "Ctrl++";        enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspace.setZoomFactor(workspace.zoomFactor * 1.1) }
+    Shortcut { sequence: "Ctrl+-";        enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspace.setZoomFactor(workspace.zoomFactor / 1.1) }
+    Shortcut { sequence: "Ctrl+0";        enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspace.resetView() }
     // 适合窗口：原先只有死菜单里能点到，现在补上键位（Ctrl+1 与 PS「适合屏幕」一致）
-    Shortcut { sequence: "Ctrl+1";        enabled: window.hasOpenDocument;                                   onActivated: workspace.setZoomFactor(canvasWorkspace.fitScale) }
+    Shortcut { sequence: "Ctrl+1";        enabled: window.hasOpenDocument && window.editorInputEnabled;      onActivated: workspace.setZoomFactor(canvasWorkspace.fitScale) }
 
     // --- 4. 工具切换（单字母 —— 非文字编辑且非输入框焦点时生效） -----
     Shortcut { sequence: "V"; enabled: window.toolShortcutsEnabled; onActivated: activeTool = 0 }   // 移动/选择
@@ -716,20 +806,62 @@ ApplicationWindow {
     Shortcut { sequence: "A"; enabled: window.toolShortcutsEnabled && workspace.selectedVectorPathEnabled; onActivated: activeTool = 8 }   // 路径选择（仅路径模式）
 
     // --- 5. 批图王专属（避开 PS 核心键位，参见 shortcut_contract.py） ---
-    Shortcut { sequence: "Ctrl+Shift+X";        enabled: window.hasOpenDocument;                                  onActivated: exportDialog.open() }                              // 原 Ctrl+E：导出当前画面
-    Shortcut { sequence: "F12";                  enabled: window.hasOpenDocument && (!workspace.operationsBlocked || batchExport.running); onActivated: window.openBatchExportDrawer() } // 批量导出
-    Shortcut { sequence: "Ctrl+Alt+Shift+X";    enabled: window.hasOpenDocument && (!workspace.operationsBlocked || multiTabExport.running); onActivated: window.openMultiTabExportDrawer() } // 原 Ctrl+Shift+E：多标签导出
-    Shortcut { sequence: "Alt+Shift+D";         enabled: !workspace.operationsBlocked && workspaceSessions.activeIndex >= 0;               onActivated: workspaceSessions.duplicateDocument(workspaceSessions.activeIndex) } // 原 Ctrl+D：复制标签页
+    Shortcut { sequence: "Ctrl+Shift+X";        enabled: window.hasOpenDocument && window.editorInputEnabled;        onActivated: exportDialog.open() }                              // 原 Ctrl+E：导出当前画面
+    Shortcut { sequence: "F12";                  enabled: window.hasOpenDocument && window.editorInputEnabled && (!workspace.operationsBlocked || batchExport.running); onActivated: window.openBatchExportDrawer() } // 批量导出
+    Shortcut { sequence: "Ctrl+Alt+Shift+X";    enabled: window.hasOpenDocument && window.editorInputEnabled && (!workspace.operationsBlocked || multiTabExport.running); onActivated: window.openMultiTabExportDrawer() } // 原 Ctrl+Shift+E：多标签导出
+    Shortcut { sequence: "Alt+Shift+D";         enabled: !workspace.operationsBlocked && workspaceSessions.activeIndex >= 0 && window.editorInputEnabled; onActivated: workspaceSessions.duplicateDocument(workspaceSessions.activeIndex) } // 原 Ctrl+D：复制标签页
     Shortcut { sequence: "Shift+F8";            enabled: window.layerShortcutsEnabled;                                                         onActivated: textLayerDialog.openFresh() } // 原 Ctrl+T：添加文字图层
     // T = 快速文字图层（不弹窗直接建层）—— 与旧版 QAction("快速文字图层") 的快捷键一致。
     // 文字工具因此挪到 Shift+T：旧版根本没有「工具切换」这套东西，不能因为新增能力
     // 就把旧版用户在用的 T 抢走。门控用 layerShortcutsEnabled，打字时不会被吞。
     Shortcut { sequence: "T";                   enabled: window.layerShortcutsEnabled;                                                         onActivated: workspace.addQuickTextLayer() }
     Shortcut { sequence: "Shift+Ctrl+N";        enabled: window.layerShortcutsEnabled;                                                         onActivated: workspace.addEmptyImageLayer() } // 原 Ctrl+L：新建空图片图层（对齐 PS 新建图层习惯）
-    Shortcut { sequence: "Ctrl+Shift+P";        enabled: !workspace.operationsBlocked;                                                        onActivated: window.openProjectPresetDrawer() } // 原 Ctrl+P：预设中心
-    Shortcut { sequence: "Alt+Ctrl+C";          enabled: window.hasOpenDocument && !workspace.operationsBlocked;                             onActivated: window.openResizeCanvasDialog() } // 原 Ctrl+R：修改画布尺寸（对齐 PS Alt+Ctrl+C=Canvas Size）
+    Shortcut { sequence: "Ctrl+Shift+P";        enabled: !workspace.operationsBlocked;                                                        onActivated: window.openProjectPresetDrawer() } // 原 Ctrl+P：预设库
+    Shortcut { sequence: "Alt+Ctrl+C";          enabled: window.hasOpenDocument && !workspace.operationsBlocked && window.editorInputEnabled; onActivated: window.openResizeCanvasDialog() } // 原 Ctrl+R：修改画布尺寸（对齐 PS Alt+Ctrl+C=Canvas Size）
     Shortcut { sequence: "Ctrl+Shift+U";        onActivated: window.openUpdateDialog() }                                                      // 检查更新
     Shortcut { sequence: "Ctrl+Q";              onActivated: window.close() }                                                                // 退出（与旧版 QKeySequence.Quit 一致）
+
+    // --- 文字编辑收尾的全局兜底 -----
+    //
+    // 画布内联 TextEdit 自己处理了 Esc / Ctrl+Enter，但那只在**焦点还在 TextEdit 里**
+    // 时有效。实际操作中很常见：双击进文字层 → 改完 → 点了右侧检查器的颜色/字号 →
+    // 焦点跑到别的控件上 → 再按 Esc 什么都不发生，覆盖层挂着关不掉。
+    //
+    // 这里补一条窗口级兜底：只要处于文字编辑态，Esc 就取消、Ctrl+Enter 就完成。
+    // 放在 Shortcut 里而不是 Keys.onPressed，是因为 Shortcut 的优先级高于普通
+    // 输入控件，且不会被 TextEdit 吞掉 —— TextEdit 内部那条仍然先命中，
+    // 两者语义相同（都调 cancel/commit），不会重复执行。
+    Shortcut {
+        sequence: "Escape"
+        enabled: workspace.textEditOverlayVisible
+        onActivated: canvasTextEditOverlay.cancel()
+    }
+    Shortcut {
+        sequence: "Ctrl+Return"
+        enabled: workspace.textEditOverlayVisible
+        onActivated: canvasTextEditOverlay.commit()
+    }
+    Shortcut {
+        sequence: "Ctrl+Enter"
+        enabled: workspace.textEditOverlayVisible
+        onActivated: canvasTextEditOverlay.commit()
+    }
+
+    // --- 工作台的 Esc：退出回编辑器 ---
+    //
+    // 返回按钮的 tooltip 一直写着「返回编辑器（Esc）」，但工作台内部
+    // **一个 Shortcut 都没有**，按 Esc 什么都不会发生 —— 提示与行为不符。
+    //
+    // 放在这里而不是 PresetWorkbench 里，是因为工作台的根节点是 `Item`、
+    // 拿不到快捷键焦点；窗口级 Shortcut 才可靠。
+    //
+    // ⚠️ enabled 必须排除「有弹窗/二级确认框开着」的情况，
+    //   否则用户按 Esc 想关确认框，结果把整个工作台关了。
+    Shortcut {
+        sequence: "Escape"
+        enabled: window.presetWorkbenchVisible && !window.workbenchHasOpenPopup
+        onActivated: window.closeProjectPresetWorkbench()
+    }
 
     FileDialog {
         id: openDialog
@@ -774,7 +906,15 @@ ApplicationWindow {
         function createCanvas() {
             var widthValue = parseInt(canvasWidthInput.text)
             var heightValue = parseInt(canvasHeightInput.text)
-            if (workspaceSessions.newDocument(widthValue, heightValue)) close()
+            if (workspaceSessions.newDocument(widthValue, heightValue)) {
+                close()
+                // 新建完必须让用户看到画布。
+                //
+                // 原来这里只 close()，工作台不动 —— 于是从工作台按 Ctrl+N
+                // 建出来的画布在人身后，界面上什么都没变，看起来像"没反应"。
+                // 现在建完直接切到编辑器。
+                window.closeProjectPresetWorkbench()
+            }
         }
 
         background: Rectangle {
@@ -2923,6 +3063,21 @@ ApplicationWindow {
         ShapeMenuItem { text: "全选图层\tCtrl+A"; enabled: window.hasOpenDocument; onTriggered: legacyTools.selectAllLayers() }
         MenuSeparator { }
         ShapeMenuItem { text: "关闭其他标签页"; enabled: workspaceSessions.count > 1; onTriggered: workspaceSessions.closeOtherDocuments(contextDocumentIndex) }
+        // 「关闭」在编辑器里**只关视图**，磁盘上的 .cmp 一个字节都不动。
+        //
+        // ⚠️ 与预设库里的「删除预设的全部页」是两件事 —— 那个会写盘删内容。
+        // 两处都用「关闭/全部」这类词最容易让人误判，所以这里保持「关闭」，
+        // 预设库那边统一用「删除」，靠动词区分，而不是靠用户记住上下文。
+        ShapeMenuItem { text: "关闭全部标签页"; enabled: workspaceSessions.count > 0; onTriggered: workspaceSessions.closeAllDocuments() }
+        // 「关闭此预设开出的标签页」：只在当前标签确实来自某个预设时才出现。
+        // 用 source_preset_id 匹配（不是标题），两个预设都叫「主图」也不会串。
+        ShapeMenuItem {
+            text: "关闭此预设的 " + workspaceSessions.countDocumentsFromPreset(workspace.documentPresetId) + " 个标签页"
+            visible: workspace.documentPresetId !== ""
+                     && workspaceSessions.countDocumentsFromPreset(workspace.documentPresetId) > 0
+            onTriggered: workspaceSessions.closeDocumentsFromPreset(workspace.documentPresetId)
+        }
+        MenuSeparator { }
         ShapeMenuItem { text: "关闭标签页"; onTriggered: workspaceSessions.requestClose(contextDocumentIndex) }
         ShapeMenuItem { text: "恢复导出面板"; onTriggered: window.restoreExportSurface(contextDocumentIndex) }
     }
@@ -2931,6 +3086,17 @@ ApplicationWindow {
         id: imageFolderDialog
         title: "添加素材文件夹"
         onAccepted: workspace.addImageFolder(selectedFolder.toString())
+    }
+
+    // ---- 自动抠图拆分：选文件夹 → 逐张抠图 → 拆成多个图层 ----
+    //
+    // 与上面 imageFolderDialog 的区别（入口分开、文案明确，别让用户猜）：
+    //   * 「添加素材文件夹」→ 加 1 个图层，内容源指向整个文件夹（批量换图用）
+    //   * 「自动抠图拆分」  → 每张图抠出 N 个物体，各建 1 个图层（拆零件用）
+    FolderDialog {
+        id: cutoutFolderDialog
+        title: "选择要自动抠图拆分的素材文件夹"
+        onAccepted: workspace.addCutoutFolder(selectedFolder.toString())
     }
 
     FileDialog {
@@ -4707,6 +4873,20 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
+        // ---- 互斥：首页模式下整个编辑器骨架不参与渲染与输入 ----
+        //
+        // 这是「两个模式互斥」最实在的一层。原来只有 `z: 900` 的浮层盖着，
+        // 底下编辑器照样在跑：仍然会做布局、仍然接收快捷键、鼠标还能从
+        // 卡片缝隙穿透过去。
+        //
+        // 现在 home 模式下直接不渲染 —— 既省掉一整帧的布局计算，也让
+        // 「看不见却能操作」这一类故障从结构上消失。
+        //
+        // ⚠️ 截图路径不受影响：`qml_main.py` 在 `presetWorkbenchVisible`
+        //   为真时走的是 `window.grabWindow()`（整窗抓取），不看这个节点。
+        visible: window.appMode !== "home"
+        enabled: window.editorInputEnabled
+
         Rectangle {
             id: titleBar
             Layout.fillWidth: true
@@ -4834,9 +5014,9 @@ ApplicationWindow {
                     }
 
                     HermesNavItem {
-                        text: "预设中心"
+                        text: "预设库"
                         iconName: AppIcons.fileText
-                        description: "打开项目预设中心，套用已保存的模板（Ctrl+Shift+P）"
+                        description: "打开预设库，把已保存的模板打开为标签页（Ctrl+Shift+P）"
                         onClicked: window.openProjectPresetDrawer()
                     }
                     HermesNavItem {
@@ -4872,6 +5052,14 @@ ApplicationWindow {
             MenuSeparator { }
             ShapeMenuItem { text: "导入图片为图层"; enabled: window.hasOpenDocument; onTriggered: imageDialog.open() }
             ShapeMenuItem { text: "导入素材文件夹"; enabled: window.hasOpenDocument; onTriggered: imageFolderDialog.open() }
+            // 自动抠图拆分：与「导入素材文件夹」并列，但语义完全不同 ——
+            // 前者加 1 个图层（批量换图），后者拆出 N 个图层（拆零件）。
+            // 文案里写明「抠图」和「拆分」，用户不用点进去才知道区别。
+            ShapeMenuItem {
+                text: "自动抠图拆分素材…"
+                enabled: window.hasOpenDocument
+                onTriggered: cutoutFolderDialog.open()
+            }
             ShapeMenuItem { text: "添加文字图层\tShift+F8"; enabled: window.hasOpenDocument; onTriggered: textLayerDialog.openFresh() }
             MenuSeparator { }
             ShapeMenuItem { text: "适合窗口\tCtrl+1"; enabled: window.hasOpenDocument; onTriggered: workspace.setZoomFactor(canvasWorkspace.fitScale) }
@@ -5073,15 +5261,37 @@ ApplicationWindow {
 
                     // 「新建文档 +」必须紧跟最后一个标签：原先它是 RowLayout 里 ListView 之后的兄弟项，
                     // 被 fillWidth 顶到标签栏最右端，单个标签时中间隔着整条空白，鼠标行程 800+ px。
-                    footer: IconButton {
-                        iconName: AppIcons.add
-                        tooltip: "新建文档"
-                        buttonSize: 36
-                        width: 40
-                        height: 36
-                        y: 0
-                        visible: window.hasOpenDocument
-                        onClicked: window.openNewCanvasDialog()
+                    footer: Row {
+                        spacing: 0
+
+                        IconButton {
+                            iconName: AppIcons.add
+                            tooltip: "新建文档（Ctrl+N）"
+                            buttonSize: 36
+                            width: 40
+                            height: 36
+                            visible: window.hasOpenDocument
+                            onClicked: window.openNewCanvasDialog()
+                        }
+
+                        // ---- 「关闭全部标签」的显式入口 ----
+                        //
+                        // 之前它只存在于标签栏的**右键菜单**里，没有任何视觉提示。
+                        // 用户打开一个多页预设（一次开出 N 个标签）后想一次性收掉，
+                        // 找不到入口 —— 功能做了但等于没做。
+                        //
+                        // 放在「+」右边：语义相邻（新建 / 收掉全部），且位置固定好找。
+                        // 只在**多于一个**标签时出现 —— 单标签时它等同于普通关闭，
+                        // 没必要多一个按钮占位。
+                        IconButton {
+                            iconName: AppIcons.trash
+                            tooltip: "关闭全部标签页"
+                            buttonSize: 36
+                            width: 40
+                            height: 36
+                            visible: workspaceSessions.count > 1
+                            onClicked: workspaceSessions.closeAllDocuments()
+                        }
                     }
 
                     delegate: Rectangle {
@@ -5966,6 +6176,10 @@ ApplicationWindow {
                     transformMode = ""
                     transformDirty = false
                     transformShiftHeld = false
+                    // 取消手势：复位拖动基线标记。
+                    // 否则下一次拖动的 previewLiveGeometry 会以为"本轮已记过基线"
+                    // 而跳过补录，导致那次拖动又变成不可撤销。
+                    workspace.resetGeometryGestureBaseline()
                     // 拖动中 previewLiveGeometry 已经实时改过图层几何，
                     // 取消必须把它们还原到手势起点，否则按 Esc 会留下半成品。
                     if (wasDirty)
@@ -6750,27 +6964,75 @@ ApplicationWindow {
                             Rectangle {
                                 id: canvasTextSelectionToolbar
                                 objectName: "canvasTextSelectionToolbar"
+                                // ---- 常驻：只要在编辑文字就显示 ----
+                                //
+                                // 旧条件要求 `selectionStart !== selectionEnd`，于是最常见的
+                                // 场景「双击进文字层 → 直接把这段文字改掉 → 想收工」里
+                                // **整条工具栏都不可见**：没有确认按钮、没有取消按钮，
+                                // 用户只能靠猜 Ctrl+Enter，或者瞎点画布空白处。
+                                // 「找不到确认入口」就是这么来的。
+                                //
+                                // 现在改成常驻：样式控件（颜色/字号/清除）只在有选区时出现，
+                                // 取消 ✗ 与完成 ✓ **始终在位**。
+                                //
+                                // ⚠️ 绑定文字（selectedTextBindingEnabled）也显示。
+                                // 曾经这里排除了它，理由是「内容来自候选列表，给完成会误导」——
+                                // 这个判断是错的：`_commit_text_edit_html` 明确支持绑定文字提交
+                                // （只是丢弃 color_ranges / font_size_ranges，因为逐条候选
+                                // 不能带局部样式）。而「快速文字图层」默认就是绑定状态，
+                                // 排除它等于让最常见的文字层完全看不到完成按钮。
+                                // 绑定文字只是**不显示样式控件**（改局部颜色对候选列表无意义）。
                                 visible: workspace.textEditOverlayVisible
-                                         && !workspace.selectedTextBindingEnabled
-                                         && canvasTextEditInput.selectionStart !== canvasTextEditInput.selectionEnd
-                                width: 286
+                                readonly property bool hasSelection: canvasTextEditInput.selectionStart
+                                                                     !== canvasTextEditInput.selectionEnd
+                                // 样式控件在两种情况下隐藏：没选区、或绑定文字
+                                readonly property bool showStyleControls: hasSelection
+                                                                         && !workspace.selectedTextBindingEnabled
+                                readonly property int styleControlWidth: 286
+                                readonly property int commitOnlyWidth: 128
+                                width: showStyleControls ? styleControlWidth : commitOnlyWidth
                                 height: 36
-                                x: Math.min(
-                                    Math.max(workspace.selectedX, 8 / canvasWorkspace.actualScale),
-                                    Math.max(
-                                        8 / canvasWorkspace.actualScale,
-                                        artboard.width - width / canvasWorkspace.actualScale
-                                            - 8 / canvasWorkspace.actualScale
+                                // x/y 都要**双向夹紧**。
+                                //
+                                // 原实现只夹了「右边界 / 下边界」，没夹左/上：
+                                //   y: selectedY >= ... ? selectedY - h - 8 : ...
+                                // 文字层贴在画布顶部（selectedY ≈ 0）时走上半分支，
+                                // 算出 `0 - 36 - 8 = -44`，再乘上 1/actualScale 的
+                                // 缩放，实测跑到 **-146** —— 整条工具栏（含 ✓/✗
+                                // 两个按钮）被顶到窗口外面，用户完全看不到。
+                                //
+                                // 「找不到确认按钮」有一部分就是这个原因：
+                                // 按钮明明存在，但位置在可视区之外。
+                                //
+                                // 现在两个方向都用 Math.max/min 夹在
+                                // [8/scale, 画布尺寸 - 控件尺寸 - 8/scale] 内。
+                                x: Math.max(
+                                    8 / canvasWorkspace.actualScale,
+                                    Math.min(
+                                        workspace.selectedX,
+                                        Math.max(
+                                            8 / canvasWorkspace.actualScale,
+                                            artboard.width - width / canvasWorkspace.actualScale
+                                                - 8 / canvasWorkspace.actualScale
+                                        )
                                     )
                                 )
-                                y: workspace.selectedY >= (height + 10) / canvasWorkspace.actualScale
-                                   ? workspace.selectedY - (height + 8) / canvasWorkspace.actualScale
-                                   : Math.min(
-                                       artboard.height - height / canvasWorkspace.actualScale
-                                           - 8 / canvasWorkspace.actualScale,
-                                       workspace.selectedY + workspace.selectedHeight
-                                           + 8 / canvasWorkspace.actualScale
-                                   )
+                                y: Math.max(
+                                    8 / canvasWorkspace.actualScale,
+                                    Math.min(
+                                        // 优先放到图层上方（不遮内容）
+                                        workspace.selectedY >= (height + 10) / canvasWorkspace.actualScale
+                                            ? workspace.selectedY - (height + 8) / canvasWorkspace.actualScale
+                                            : workspace.selectedY + workspace.selectedHeight
+                                              + 8 / canvasWorkspace.actualScale,
+                                        // 上界：不能溢出画布底部
+                                        Math.max(
+                                            8 / canvasWorkspace.actualScale,
+                                            artboard.height - height / canvasWorkspace.actualScale
+                                                - 8 / canvasWorkspace.actualScale
+                                        )
+                                    )
+                                )
                                 scale: 1 / canvasWorkspace.actualScale
                                 transformOrigin: Item.TopLeft
                                 z: 80
@@ -6816,8 +7078,12 @@ ApplicationWindow {
                                         horizontalAlignment: Text.AlignHCenter
                                     }
 
+                                    // ---- 以下 4 个样式控件只在「有选中文字」时出现 ----
+                                    // 它们的语义是「改这段选区」，没选区时按下去只会是无感操作。
+
                                     Rectangle {
                                         id: canvasTextColorSwatch
+                                        visible: canvasTextSelectionToolbar.showStyleControls
                                         width: 28
                                         height: 28
                                         anchors.verticalCenter: parent.verticalCenter
@@ -6862,6 +7128,7 @@ ApplicationWindow {
                                     }
 
                                     ValueBox {
+                                        visible: canvasTextSelectionToolbar.showStyleControls
                                         width: 78
                                         height: 28
                                         anchors.verticalCenter: parent.verticalCenter
@@ -6892,6 +7159,7 @@ ApplicationWindow {
                                     }
 
                                     IconButton {
+                                        visible: canvasTextSelectionToolbar.showStyleControls
                                         iconName: AppIcons.refresh
                                         tooltip: "清除选区局部样式"
                                         buttonSize: 28
@@ -6913,6 +7181,7 @@ ApplicationWindow {
                                     }
 
                                     Rectangle {
+                                        visible: canvasTextSelectionToolbar.showStyleControls
                                         width: 1
                                         height: 20
                                         anchors.verticalCenter: parent.verticalCenter
@@ -6921,7 +7190,7 @@ ApplicationWindow {
 
                                     IconButton {
                                         iconName: AppIcons.close
-                                        tooltip: "取消文字编辑"
+                                        tooltip: "取消编辑（Esc）"
                                         buttonSize: 28
                                         destructive: true
                                         anchors.verticalCenter: parent.verticalCenter
@@ -6930,7 +7199,7 @@ ApplicationWindow {
 
                                     IconButton {
                                         iconName: AppIcons.check
-                                        tooltip: "完成文字编辑"
+                                        tooltip: "完成编辑（Ctrl+Enter）"
                                         buttonSize: 28
                                         primary: true
                                         anchors.verticalCenter: parent.verticalCenter
@@ -7172,6 +7441,15 @@ ApplicationWindow {
                         Rectangle { width: 5; height: 5; radius: 3; color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
                         TinyLabel { text: workspace.canvasWidth + " × " + workspace.canvasHeight + " px  ·  RGBA"; color: Theme.textSecondary; height: 18 }
                     }
+
+                    // 色彩空间原来是状态栏里一条常驻死标签（RGBA / sRGB IEC61966-2.1），
+                    // 永远不变却占着状态栏宽度。挂到尺寸徽标的 hover 上：想知道的人
+                    // 悬停即得，不想知道的人不必天天看。HoverHandler 不拦截点击，
+                    // 不会挡住画布上的拖动。
+                    HoverHandler { id: badgeHover }
+                    ToolTip.visible: badgeHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "色彩空间 sRGB IEC61966-2.1 · RGBA 8 位/通道（不做 ICC 转换）"
                 }
 
                 Rectangle {
@@ -7186,6 +7464,9 @@ ApplicationWindow {
                     border.width: 1
                     border.color: Theme.floatingPanelBorder
                     opacity: 0
+                    // 工作台打开时由顶层 `globalToast` 负责显示 —— 这一份会被
+                    // 工作台（z:900）盖住，显示出来也看不见，不如直接藏掉。
+                    visible: opacity > 0 && !window.presetWorkbenchVisible
 
                     Behavior on opacity { NumberAnimation { duration: Theme.motionNormal } }
 
@@ -7200,7 +7481,12 @@ ApplicationWindow {
                     Timer {
                         id: toastTimer
                         interval: 1800
-                        onTriggered: toast.opacity = 0
+                        // 两份 Toast 共用这个计时器（`showToast` 里 revoke），
+                        // 收的时候必须一起收，否则切换模式会看到残留的那一份。
+                        onTriggered: {
+                            toast.opacity = 0
+                            globalToast.opacity = 0
+                        }
                     }
                 }
 
@@ -7800,7 +8086,6 @@ ApplicationWindow {
                                     visible: !workspace.selectedTextBindingEnabled
                                     ValueBox {
                                         id: rangeFontSizeInput
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextFontSize.toString()
                                         bindValue: true
                                         suffix: "px"
@@ -7862,7 +8147,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "字体"
                                     FontSelectBox {
-                                        Layout.preferredWidth: Theme.inspectorWSelect
                                         options: workspace.selectedTextFontTreeOptions
                                         value: workspace.selectedTextFontFamily
                                         face: workspace.selectedTextFontFace
@@ -7875,7 +8159,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "样式"
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextFontSize.toString()
                                         bindValue: true
                                         suffix: "px"
@@ -7913,7 +8196,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "字重"
                                     SelectBox {
-                                        Layout.preferredWidth: Theme.inspectorWSelect
                                         model: workspace.selectedTextFontWeightOptions
                                         currentIndex: window.optionIndex(model, workspace.selectedTextFontWeight)
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
@@ -7991,7 +8273,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "间距"
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextLineSpacingPercent.toString()
                                         bindValue: true
                                         suffix: "行距%"
@@ -8002,7 +8283,6 @@ ApplicationWindow {
                                         }
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextLetterSpacing.toString()
                                         bindValue: true
                                         suffix: "字距px"
@@ -8026,7 +8306,6 @@ ApplicationWindow {
                                         onActivated: value => workspace.setSelectedTextAutoFitTextBox(value === "auto")
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextBoxPadding.toString()
                                         bindValue: true
                                         suffix: "px"
@@ -8181,7 +8460,6 @@ ApplicationWindow {
                                         Accessible.name: "图层不透明度"
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWSliderVB
                                         value: workspace.selectedOpacity.toString(); bindValue: true; suffix: "%"
                                         editable: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onValueCommitted: value => { var parsed = parseInt(value); if (!isNaN(parsed)) workspace.setSelectedOpacity(parsed) }
@@ -8190,7 +8468,6 @@ ApplicationWindow {
                                 InspectorRow {
                                     label: "混合"
                                     SelectBox {
-                                        Layout.preferredWidth: Theme.inspectorWSelect
                                         model: window.blendModeOptions
                                         enabled: workspace.selectedSupportsBlendMode && !workspace.selectedLocked && !workspace.operationsBlocked
                                         currentIndex: {
@@ -8661,7 +8938,6 @@ ApplicationWindow {
                                     label: "颜色"
                                     visible: workspace.selectedTextFillModeId === "solid"
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("textFill", workspace.selectedTextColor)
@@ -8672,7 +8948,6 @@ ApplicationWindow {
                                     label: "类型"
                                     visible: workspace.selectedTextFillModeId === "gradient"
                                     SelectBox {
-                                        Layout.preferredWidth: Theme.inspectorWSelect
                                         model: window.textGradientTypeOptions
                                         currentIndex: window.optionIndex(window.textGradientTypeOptions, workspace.selectedTextGradientTypeId)
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
@@ -8684,7 +8959,6 @@ ApplicationWindow {
                                     visible: workspace.selectedTextFillModeId === "gradient"
                                              && workspace.selectedTextGradientTypeId === "linear"
                                     SelectBox {
-                                        Layout.preferredWidth: Theme.inspectorWSelect
                                         model: window.textGradientDirectionOptions
                                         currentIndex: window.optionIndex(window.textGradientDirectionOptions, workspace.selectedTextGradientDirectionId)
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
@@ -8695,7 +8969,6 @@ ApplicationWindow {
                                     label: "起始"
                                     visible: workspace.selectedTextFillModeId === "gradient"
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextGradientStartColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("textGradient", workspace.selectedTextGradientStartColor, 0)
@@ -8706,7 +8979,6 @@ ApplicationWindow {
                                     label: "结束"
                                     visible: workspace.selectedTextFillModeId === "gradient"
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextGradientEndColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("textGradient", workspace.selectedTextGradientEndColor, 1)
@@ -8718,7 +8990,6 @@ ApplicationWindow {
                                     visible: workspace.selectedTextFillModeId === "gradient"
                                              && workspace.selectedTextGradientTypeId === "radial"
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextGradientCenterXPercent.toString()
                                         bindValue: true
                                         suffix: "X%"
@@ -8730,7 +9001,6 @@ ApplicationWindow {
                                         }
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextGradientCenterYPercent.toString()
                                         bindValue: true
                                         suffix: "Y%"
@@ -8771,7 +9041,6 @@ ApplicationWindow {
                                     label: "颜色"
                                     visible: workspace.selectedTextBackgroundEnabled
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextBackgroundColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("textBackground", workspace.selectedTextBackgroundColor)
@@ -8782,7 +9051,6 @@ ApplicationWindow {
                                     label: "参数"
                                     visible: workspace.selectedTextBackgroundEnabled
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextBackgroundOpacity.toString()
                                         bindValue: true
                                         suffix: "%"
@@ -8793,7 +9061,6 @@ ApplicationWindow {
                                         }
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextBackgroundPadding.toString()
                                         bindValue: true
                                         suffix: "扩px"
@@ -8833,7 +9100,6 @@ ApplicationWindow {
                                     label: "偏移"
                                     visible: workspace.selectedTextShadowEnabled
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextShadowOffsetX.toString()
                                         bindValue: true
                                         suffix: "X"
@@ -8845,7 +9111,6 @@ ApplicationWindow {
                                         }
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextShadowOffsetY.toString()
                                         bindValue: true
                                         suffix: "Y"
@@ -8861,7 +9126,6 @@ ApplicationWindow {
                                     label: "模糊/色"
                                     visible: workspace.selectedTextShadowEnabled
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextShadowBlur.toString()
                                         bindValue: true
                                         suffix: "px"
@@ -8872,7 +9136,6 @@ ApplicationWindow {
                                         }
                                     }
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextShadowColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("textShadow", workspace.selectedTextShadowColor)
@@ -8883,7 +9146,6 @@ ApplicationWindow {
                                     label: "透明度"
                                     visible: workspace.selectedTextShadowEnabled
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedTextShadowOpacity.toString()
                                         bindValue: true
                                         suffix: "%"
@@ -8923,7 +9185,6 @@ ApplicationWindow {
                                     label: "参数"
                                     visible: workspace.selectedTextGlowEnabled
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextGlowStrength.toString()
                                         bindValue: true
                                         suffix: "强度"
@@ -8934,7 +9195,6 @@ ApplicationWindow {
                                         }
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextGlowRadius.toString()
                                         bindValue: true
                                         suffix: "半径px"
@@ -8949,14 +9209,12 @@ ApplicationWindow {
                                     label: "颜色/透"
                                     visible: workspace.selectedTextGlowEnabled
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextGlowColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("textGlow", workspace.selectedTextGlowColor)
                                         onValueCommitted: value => workspace.setSelectedTextGlowColor(value)
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedTextGlowOpacity.toString()
                                         bindValue: true
                                         suffix: "%"
@@ -9021,7 +9279,6 @@ ApplicationWindow {
                                     label: "宽/色"
                                     visible: workspace.selectedStrokeEnabled
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedStrokeWidth.toString()
                                         bindValue: true
                                         suffix: "px"
@@ -9070,14 +9327,12 @@ ApplicationWindow {
                                     label: "连接"
                                     visible: workspace.selectedStrokeEnabled && workspace.selectedSupportsAdvancedStroke
                                     SelectBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         model: window.strokeJoinOptions
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         currentIndex: window.optionIndex(window.strokeJoinOptions, workspace.selectedStrokeJoin)
                                         onActivated: workspace.setSelectedStrokeJoin(currentValue)
                                     }
                                     SelectBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         model: window.strokeCapOptions
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         currentIndex: window.optionIndex(window.strokeCapOptions, workspace.selectedStrokeCap)
@@ -9088,7 +9343,6 @@ ApplicationWindow {
                                     label: "虚线"
                                     visible: workspace.selectedStrokeEnabled && workspace.selectedSupportsAdvancedStroke
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedStrokeDashLength.toString()
                                         bindValue: true
                                         suffix: "段"
@@ -9099,7 +9353,6 @@ ApplicationWindow {
                                         }
                                     }
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedStrokeDashGap.toString()
                                         bindValue: true
                                         suffix: "间隔"
@@ -9142,7 +9395,6 @@ ApplicationWindow {
                                     label: "颜色"
                                     visible: workspace.selectedOverlayMode === "color"
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedColorOverlayColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("overlay", workspace.selectedColorOverlayColor)
@@ -9153,7 +9405,6 @@ ApplicationWindow {
                                     label: "起始"
                                     visible: workspace.selectedOverlayMode === "gradient"
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedGradientStartColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("gradient", workspace.selectedGradientStartColor, 0)
@@ -9164,7 +9415,6 @@ ApplicationWindow {
                                     label: "结束"
                                     visible: workspace.selectedOverlayMode === "gradient"
                                     ColorValueField {
-                                        Layout.preferredWidth: Theme.inspectorWInput
                                         value: workspace.selectedGradientEndColor
                                         enabled: !workspace.selectedLocked && !workspace.operationsBlocked
                                         onPickRequested: effectColorDialog.openFor("gradient", workspace.selectedGradientEndColor, 1)
@@ -9273,7 +9523,6 @@ ApplicationWindow {
                                     label: "半径"
                                     visible: workspace.selectedCornerMode === "uniform"
                                     ValueBox {
-                                        Layout.preferredWidth: Theme.inspectorWPair
                                         value: workspace.selectedCornerRadius.toString()
                                         bindValue: true
                                         suffix: "px"
@@ -9424,10 +9673,11 @@ ApplicationWindow {
                     Rectangle { width: 6; height: 6; radius: 3; color: !window.hasOpenDocument ? Theme.textMuted : (workspace.busy ? Theme.amber : Theme.success); anchors.verticalCenter: parent.verticalCenter }
                     TinyLabel { text: window.hasOpenDocument ? workspace.statusMessage : "没有打开的文档"; color: Theme.textSecondary; height: 28 }
                 }
-                Divider { Layout.preferredHeight: 14; visible: window.hasOpenDocument }
-                TinyLabel { text: "RGBA / sRGB IEC61966-2.1"; height: 28; visible: window.hasOpenDocument }
-                Divider { Layout.preferredHeight: 14; visible: window.hasOpenDocument }
-                TinyLabel { text: "X " + workspace.selectedX + "  ·  Y " + workspace.selectedY; height: 28; visible: window.hasOpenDocument }
+                // 色彩空间与图层坐标已从这里移走：
+                //   · RGBA / sRGB 是固定值，永远是同一串字，等于一条死标签；
+                //   · X/Y 是「选中图层的坐标」，检查器「位置」行里可读可改，属重复。
+                // 色彩空间挂到画布上方的尺寸徽标 tooltip，坐标留在检查器，状态栏只
+                // 保留「状态 + 缩放」——这两项才是会变、且必须一眼看到的信息。
 
                 Item { Layout.fillWidth: true }
 
@@ -9497,6 +9747,55 @@ ApplicationWindow {
         }
     }
 
+    // ================= 顶层 Toast（z 高于工作台） =================
+    //
+    // ## 为什么要在顶层再来一个
+    //
+    // 原来的 `toast` 挂在 `canvasWorkspace` 底部（z 极低）。工作台是
+    // `z: 900` 的整页不透明浮层，于是工作台里所有操作提示
+    // （「预设已复制」「已保存 N 页到预设」「分类已更新」…）全部渲染在
+    // 工作台**之下**，用户一个字都看不到。
+    //
+    // 工作台侧的 `onRequestToast` 正是转给 `showToast` 的，所以那些提示
+    // 确实"发出去了"，只是被自己盖住 —— 这类问题最难发现，因为代码全对、
+    // 日志也正常，就是看不见。
+    //
+    // 现在把 Toast 提到顶层、z 高于工作台，两个模式共用同一个提示通道。
+    // 原 `toast` 对象保留（`showToast` 仍会驱动它，编辑器模式下的观感不变），
+    // 但**显示条件互斥**：只在工作台不可见时显示，避免同时出现两个。
+    Rectangle {
+        id: globalToast
+        objectName: "globalToast"
+        // 只在工作台打开时显示这一份 —— 编辑器模式下由原 `toast` 负责，
+        // 否则用户会看到上下两个提示。
+        visible: window.presetWorkbenchVisible && globalToast.opacity > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 40
+        width: globalToastRow.width + 28
+        height: 38
+        radius: Theme.radius
+        color: Theme.floatingPanelSurface
+        border.width: 1
+        border.color: Theme.floatingPanelBorder
+        opacity: 0
+        z: 1000
+
+        Behavior on opacity { NumberAnimation { duration: Theme.motionNormal } }
+
+        Row {
+            id: globalToastRow
+            anchors.centerIn: parent
+            spacing: 9
+            Rectangle {
+                width: 7; height: 7; radius: 4
+                color: Theme.accent
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            BodyLabel { text: toastMessage; color: Theme.textPrimary; height: 22 }
+        }
+    }
+
     // ================= 预设工作台（整页浮层） =================
     // 以覆盖层而非抽屉呈现：工作台需要整页三栏 + 多列卡片，抽屉 460px 装不下。
     // 主编辑区保持不动，退出时只隐藏覆盖层，不重建编辑器状态。
@@ -9504,7 +9803,9 @@ ApplicationWindow {
         id: presetWorkbench
         anchors.fill: parent
         z: 900
-        visible: window.presetWorkbenchVisible
+        // 跟 appMode 走（也可以写 presetWorkbenchVisible，两者恒等；
+        // 这里用 appMode 是为了让"单一状态源"在代码上一目了然）
+        visible: window.appMode === "home"
         vm: projectPresets
         onRequestClose: window.closeProjectPresetWorkbench()
         onRequestLoad: function(presetId) {

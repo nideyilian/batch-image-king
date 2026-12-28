@@ -17,10 +17,46 @@ from .workspace_vm_shared import _BLEND_MODES
 class WorkspaceEffectsMixin:
     @Slot(int, int, int, int, result=bool)
     def applySelectedGeometry(self, x: int, y: int, width: int, height: int) -> bool:
+        """画布拖动/缩放手势的最终落盘。
+
+        ## 🔴 2026-11-16 修的 bug：拖动画布图层完全无法撤销
+
+        原来这里只调 `_set_layer_attrs(...)`。而拖动过程中
+        `previewLiveGeometry` 已经把图层几何写成最终值，于是
+        `_set_layer_attrs` 里的
+
+        ```python
+        effective_changes = {k: v for k, v in changes.items()
+                             if getattr(layer, k) != v}
+        if not effective_changes:
+            return True          # ← 值已相同 → 不写历史
+        ```
+
+        判定「没有变化」直接返回，**最终状态一条历史都没落**。
+        结果是整个拖动过程结束后 `get_history_count()` 仍为 0，撤销按钮是灰的。
+
+        修法两段配合：
+        1. `previewLiveGeometry` 首次调用时补一份「拖动前」基线（手势代次标记）
+        2. 这里在写入后**显式补一条最终状态**，不再依赖 `_set_layer_attrs`
+           的"值变了才记"逻辑
+
+        为什么不禁用 `previewLiveGeometry` 的写入、让 `applySelectedGeometry`
+        一次写完：那样拖动过程中画面不会跟随（图层不跟手），体验更差。
+        """
         if width <= 0 or height <= 0:
             self._set_status("图层尺寸必须大于零", toast=True)
             return False
-        return self._set_layer_attrs(
+
+        # ⚠️ 必须在 `_set_layer_attrs` **之前**抓几何：
+        # 拖动中 previewLiveGeometry 已经把图层写成最终值了，所以
+        # "写入前的几何"其实已是终点。这里抓它是为了在 `_set_layer_attrs`
+        # 之后判断「历史里是否已经有对应的终点快照」，
+        # 真正的手势起点由 `previewLiveGeometry` 补的「拖动前」基线负责。
+        had_gesture_baseline = bool(
+            getattr(self, "_geometry_gesture_baseline_done", False)
+        )
+
+        result = self._set_layer_attrs(
             self.selectedLayerIndex,
             {
                 "x": int(x),
@@ -30,6 +66,25 @@ class WorkspaceEffectsMixin:
             },
             "画布变换图层",
         )
+
+        # ---- 补最终状态快照 ----
+        #
+        # `_set_layer_attrs` 因为"值没变"而跳过记录时（拖动场景必然如此），
+        # 这里把当前状态作为「拖动后」补进去。这样历史是
+        #   ['拖动前', '画布变换图层']
+        # 撤销一次即回到拖动起点。
+        #
+        # 只在「本轮手势已记过基线」时补，避免单击/程序化调用产生多余条目。
+        if had_gesture_baseline:
+            try:
+                self._document.save_state("画布变换图层")
+            except Exception:  # noqa: BLE001 - 历史补录失败不该让操作失败
+                pass
+            finally:
+                # 本轮手势结束，复位标记，下次拖动重新记基线
+                self._geometry_gesture_baseline_done = False
+
+        return result
 
     @Slot(int, int, int, int, result=bool)
     def transformSelectedLayers(self, x: int, y: int, width: int, height: int) -> bool:
@@ -41,6 +96,10 @@ class WorkspaceEffectsMixin:
             return False
         scale_x = float(width) / old_width
         scale_y = float(height) / old_height
+        # 本轮手势是否已记过「拖动前」基线（由 previewLiveGeometry 补）
+        had_gesture_baseline = bool(
+            getattr(self, "_geometry_gesture_baseline_done", False)
+        )
         with self._document_lock:
             self._ensure_history_baseline()
             changed = 0
@@ -56,6 +115,9 @@ class WorkspaceEffectsMixin:
             if not changed:
                 return False
             self._finish_arrangement("缩放多个图层", f"已缩放 {changed} 个图层")
+        # 手势结束，复位基线标记（无论下面是否补快照）
+        if had_gesture_baseline:
+            self._geometry_gesture_baseline_done = False
         return True
 
     @Slot(str, result=bool)

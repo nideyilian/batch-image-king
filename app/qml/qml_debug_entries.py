@@ -351,13 +351,25 @@ def open_preset_workbench(args, window, debug) -> None:
         return
 
     def open_project_presets() -> None:
-        # 预设中心已升级为整页工作台：探测入口改为切到工作台视图，
-        # 不再打开已被取代的右侧抽屉。
+        # 预设库已升级为整页「预设库」（原「预设中心」/「预设工作台」）：
+        # 探测入口改为切到首页模式，不再打开已被取代的右侧抽屉。
+        #
+        # 2026-11-16：无参数启动时 QML 的初始模式**已经是 home**
+        # （见 qml_main.py 注入的 initialAppMode），这里再切一次是空操作。
+        # 保留这段是为了 `--open-presets` / `--show-project-presets`
+        # 这类显式参数 —— 那时初始模式是 editor，需要主动切过去。
+        if str(window.property("appMode") or "") == "home":
+            debug("already in home mode, skip switching")
+            return
         if not QMetaObject.invokeMethod(window, "openProjectPresetDrawer"):
             # QML 根对象的普通 function 在部分版本下不暴露给 QMetaObject，
-            # 兜底直接写属性切换工作台。
+            # 兜底直接切模式。
+            #
+            # ⚠️ 写的是 `_appMode` 而不是 `presetWorkbenchVisible`：
+            # 后者 2026-11-16 起是**只读别名**（真值收敛到 _appMode），
+            # setProperty 会静默失败 —— 那种"没报错但也没生效"最难查。
             try:
-                window.setProperty("presetWorkbenchVisible", True)
+                window.setProperty("_appMode", "home")
             except Exception:
                 debug("preset workbench could not be opened")
 

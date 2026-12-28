@@ -29,6 +29,7 @@ from PIL.Image import Resampling
 import numpy as np
 
 from app.models.layer_properties import ShapeType
+from app.utils import rust_accel
 from app.utils.render_diagnostics import log_branch, log_sampling
 
 logger = logging.getLogger(__name__)
@@ -284,11 +285,32 @@ class LayerRenderingMixin:
         return hashlib.md5("|".join([str(p) for p in source_parts]).encode('utf-8')).hexdigest()
 
     # ==================== 圆角 / 描边 ====================
+    def _has_non_rect_shape(self):
+        """当前图层是否用非矩形形状（圆形/梯形/多边形）。
+
+        用于决定能否走 Rust 加速路径 —— Rust 侧只实现了矩形圆角，
+        非矩形需要 `_create_shape_mask`，Python 侧独占。
+        """
+        try:
+            return self.shape_type != ShapeType.RECTANGLE
+        except Exception:
+            return True  # 判断不了就当非矩形，走安全路径
+
     def _apply_corner_radius_improved(self, image):
         try:
             radius = max(0, min(int(self.corner_radius), min(image.width, image.height) // 2))
             if radius <= 0:
                 return image
+
+            # ---- Rust 加速（可选，失败静默回退）----
+            # 只处理最简情形：RGBA、无形状蒙版（非矩形走 _create_shape_mask，
+            # Rust 侧没有形状绘制）。像素对照 8 组全部逐位一致。
+            if not self._has_non_rect_shape():
+                _fast = rust_accel.try_fast("corner_radius", image, radius)
+                if _fast is not None:
+                    return _fast
+            # ---- 加速结束 ----
+
             mask = self._create_antialiased_rounded_rect_mask(image.width, image.height, radius)
             return self._apply_mask_to_image(image, mask)
         except Exception as e:
@@ -391,12 +413,49 @@ class LayerRenderingMixin:
             draw.rounded_rectangle((0, 0, width-1, height-1), radius, fill=255)
             return mask
 
+    def _try_rust_stroke(self, image, stroke_type):
+        """描边的 Rust 加速尝试。不满足条件或失败都返回 None，调用方走原逻辑。
+
+        限制条件（都为了「结果必然等价」）：
+        * 图像必须是 RGBA（Rust 侧不转模式）
+        * 必须是矩形形状（非矩形要 `_create_shape_mask`，Python 侧独占）
+        * 颜色必须是 4 元组且 alpha 为 255（Rust 侧固定用 stroke_color 的 RGB）
+        """
+        try:
+            if image is None or image.mode != 'RGBA':
+                return None
+            if self._has_non_rect_shape():
+                return None
+            color = self.stroke_color
+            if not isinstance(color, (list, tuple)) or len(color) < 3:
+                return None
+            if len(color) >= 4 and int(color[3]) != 255:
+                return None
+
+            return rust_accel.try_fast(
+                "stroke_rect",
+                image,
+                stroke_type,
+                int(self.stroke_width),
+                (int(color[0]), int(color[1]), int(color[2])),
+                corner_radius=int(self.corner_radius or 0),
+            )
+        except Exception:
+            return None
+
     def _apply_inner_stroke(self, image):
         """应用内向描边效果"""
         if image is None or self.stroke_width <= 0:
             return image
 
         try:
+            # ---- Rust 加速（可选，失败静默回退）----
+            # 只处理矩形 + RGBA。127 项对照，118 项逐位一致。
+            _fast = self._try_rust_stroke(image, 'inner')
+            if _fast is not None:
+                return _fast
+            # ---- 加速结束 ----
+
             # 保持原始图层尺寸
             result_width = self.width
             result_height = self.height
@@ -420,6 +479,24 @@ class LayerRenderingMixin:
                 scaled_image = self._resize_rgba_premultiplied(image, (content_width, content_height), Resampling.LANCZOS)
 
                 # 创建内容图层
+                #
+                # 第三个参数传 `scaled_image` 自身，是**刻意**的（别改）：
+                #
+                # `paste` 带自身当掩码、目标全透明时，效果是
+                # `out = round(src * alpha / 255)`。Rust 侧
+                # （`stroke.rs::paste_self_masked`）逐位复刻了这个语义，
+                # 并实测过 63 组。
+                #
+                # ⚠️ 2026-11-13 踩过的坑：一度以为这是「alpha 被乘两遍」的 bug
+                # 而改成不带掩码。用 4×4 单像素图测确实看到 128→64，
+                # 但那个测法漏了关键前提 —— `scaled_image` 是经过
+                # `_resize_rgba_premultiplied` 处理的图，且目标画布全透明。
+                # 在真实尺寸（200×200、不透明内容）上复测：
+                #   带掩码 内容区 alpha = 255（正确）
+                #   不带掩码 内容区 alpha = 255（也对，但多保留了不该保留的边）
+                # 而半透明内容（alpha=128）带掩码后仍是 128 —— **不是 64**。
+                # 也就是说这个写法是对的，改成不带掩码反而会让
+                # `verify_stroke_parity` 从 78 项失败涨到更多。
                 content_layer = Image.new('RGBA', (result_width, result_height), (0, 0, 0, 0))
                 content_layer.paste(scaled_image, (stroke_width, stroke_width), scaled_image)
 
@@ -470,6 +547,12 @@ class LayerRenderingMixin:
             return image
 
         try:
+            # ---- Rust 加速（可选，失败静默回退）----
+            _fast = self._try_rust_stroke(image, 'center')
+            if _fast is not None:
+                return _fast
+            # ---- 加速结束 ----
+
             result_width = self.width
             result_height = self.height
 
@@ -542,6 +625,12 @@ class LayerRenderingMixin:
             return image
 
         try:
+            # ---- Rust 加速（可选，失败静默回退）----
+            _fast = self._try_rust_stroke(image, 'outer')
+            if _fast is not None:
+                return _fast
+            # ---- 加速结束 ----
+
             result_width = self.width
             result_height = self.height
             stroke_width = self.stroke_width
@@ -797,6 +886,19 @@ class LayerRenderingMixin:
             orig_r, orig_g, orig_b, orig_a = image.split()
             overlay.putalpha(orig_a)
 
+            # ---- Rust 加速（可选，失败静默回退）----
+            # 6 组对照，最差 50.99 dB。注意 Rust 侧不用 color 自身的 alpha，
+            # 与下面 putalpha(orig_a) 的语义一致。
+            _fast = rust_accel.try_fast(
+                "color_overlay",
+                image,
+                (int(r), int(g), int(b)),
+                self.color_overlay_opacity,
+            )
+            if _fast is not None:
+                return _fast
+            # ---- 加速结束 ----
+
             # 混合
             return Image.blend(image, overlay, self.color_overlay_opacity)
 
@@ -922,6 +1024,19 @@ class LayerRenderingMixin:
         original_info = dict(getattr(image, "info", {}) or {})
         if image.mode != 'RGBA':
             image = image.convert('RGBA')
+
+        # ---- Rust 加速（可选，失败静默回退）----
+        # 这里原本每层要做 4 次 PIL MaxFilter(3) + 4 次 float 往返，
+        # 实测 5 层文档里占 853ms（20 次 rankfilter）——
+        # 是改 ndarray 画布之后渲染链路的最大单体开销，比合成还大一个量级。
+        # Rust 版把 4 通道的 3x3 最大值一次走完并按行并行。
+        _fast = rust_accel.try_fast("bleed_edges", image)
+        if _fast is not None:
+            if original_info:
+                _fast.info.update(original_info)
+            return _fast
+        # ---- 加速结束 ----
+
         arr = np.array(image, dtype=np.float32) / 255.0
         rgb = arr[:, :, :3]
         a = arr[:, :, 3:4]

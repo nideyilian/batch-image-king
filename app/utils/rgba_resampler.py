@@ -9,6 +9,8 @@ premultiplied channels in float until the final conversion back to RGBA.
 from typing import Tuple
 
 import numpy as np
+
+from app.utils import rust_accel
 from PIL import Image
 
 
@@ -61,6 +63,32 @@ def resize_rgba_premultiplied(
         return image
     if image.mode != "RGBA":
         return image.resize(size, resample)
+
+    # ---- Rust 加速（可选，失败静默回退）----
+    #
+    # 2026-11-13：改走 `resize_pillow`（u8 + Q22 定点 + Pillow `RGBa`
+    # 8 位整数预乘），与 Pillow 的预乘语义**逐位一致**（缩小/放大 ×
+    # 3 种 filter 共 6 组，最大差 0）。
+    #
+    # 之前走 `resize`（f32 平面、非预乘），与 Pillow `RGBa` 最大差 236 ——
+    # 半透明边缘会串色（黑边/白边）。而且 f32 内存流量是 u8 的 4 倍，
+    # 同场景 55.0ms vs 29.0ms，等于既慢又错。
+    #
+    # 只接三种标准 filter —— 其他（NEAREST/BOX 等）走原路径，避免语义错配。
+    _RUST_FILTER = {
+        Image.Resampling.BILINEAR: "bilinear",
+        Image.Resampling.BICUBIC: "bicubic",
+        Image.Resampling.LANCZOS: "lanczos",
+    }
+    _fname = _RUST_FILTER.get(resample)
+    if _fname is not None:
+        _fast = rust_accel.try_fast("resize_rgba", image, size, _fname)
+        if _fast is not None:
+            info = dict(getattr(image, "info", {}) or {})
+            if info:
+                _fast.info.update(info)
+            return _fast
+    # ---- 加速结束 ----
 
     info = dict(getattr(image, "info", {}) or {})
     rgba = np.asarray(image, dtype=np.float32) / 255.0

@@ -55,6 +55,8 @@ class WorkspaceSessionViewModel(QAbstractListModel):
         self._application_close_pending = False
         self._application_close_approved = False
         self._close_others_keep_document: Optional[Document] = None
+        # 批量关闭的目标集合（按**文档引用**而非下标，见 _advance_batch_close）
+        self._batch_close_documents: Optional[List[Document]] = None
 
         if include_initial_document:
             self._append_initial_document(workspace.document)
@@ -398,6 +400,126 @@ class WorkspaceSessionViewModel(QAbstractListModel):
         self._close_others_keep_document = self._sessions[int(keep_index)].document
         return self._advance_close_others()
 
+    # ------------------------------------------------------------------
+    # 批量关闭
+    # ------------------------------------------------------------------
+
+    @Slot(result=bool)
+    def closeAllDocuments(self) -> bool:
+        """关闭工作区**全部**标签页。
+
+        语义与「关闭其他」一致：留下一个空文档，不是把工作区变成 0 标签。
+
+        ## 为什么要单独一个方法
+
+        关闭前必须逐个检查未保存修改并让用户确认。原来的做法只能靠用户连按
+        `Ctrl+W` 逐个处理，或者用「关闭其他」再关最后一个 —— 打开一个 6 页预设
+        后要重复 6 次，非常折腾。
+
+        ## 与 `PresetWorkbench.closeAllDocuments` 的区别
+
+        那个是**删除预设内容并写盘**（`preset_manager_view_model`），语义完全不同。
+        这里只关标签页，不动任何预设文件。
+
+        ## 有未保存修改时
+
+        不静默丢弃。逐个弹确认框（复用 `closeConfirmationRequested`），
+        用户选「保存」或「不保存」后由 `saveAndClose` / `discardAndClose`
+        续跑 `_advance_batch_close`。
+        """
+        if not self._sessions:
+            return True
+        if self._workspace.operationsBlocked:
+            self._workspace._set_status("批量导出期间无法关闭文档", toast=True)
+            return False
+        # 只关「已被标记为预设来源」的也行 —— 但本方法语义是全部，直接全收
+        self._batch_close_documents = [s.document for s in self._sessions]
+        return self._advance_batch_close()
+
+    @Slot(str, result=bool)
+    def closeDocumentsFromPreset(self, preset_id: str) -> bool:
+        """关闭工作区里**来自指定预设**的全部标签页。
+
+        这是「打开预设卡片后一键关掉它开出来的那些标签」的对应动作。
+
+        ## 为什么按 `source_preset_id` 而不是标题
+
+        两个预设可以都有同名页（都叫「主图」），按标题匹配会把别人的标签页
+        一起关掉。`source_preset_id` 是 `loadPreset` 打开时就打在文档上的标记，
+        两处口径一致才不会出现「打开时认成同一个、关闭时又当成两个」。
+
+        ## 返回
+
+        `True` 表示全部关闭成功（或本来就没有可关的）；
+        `False` 表示中途需要用户确认（保存/不保存），确认后会自动续跑。
+        """
+        if self._workspace.operationsBlocked:
+            self._workspace._set_status("批量导出期间无法关闭文档", toast=True)
+            return False
+        preset_id = str(preset_id or "").strip()
+        if not preset_id:
+            return True
+        targets = [
+            s.document
+            for s in self._sessions
+            if str(getattr(s.document, "source_preset_id", "") or "") == preset_id
+        ]
+        if not targets:
+            return True
+        self._batch_close_documents = targets
+        return self._advance_batch_close()
+
+    @Slot(int, result=int)
+    def countDocumentsFromPreset(self, preset_id: str) -> int:
+        """工作区里来自指定预设的标签页数量（供界面决定按钮是否可用）。"""
+        preset_id = str(preset_id or "").strip()
+        if not preset_id:
+            return 0
+        return sum(
+            1
+            for s in self._sessions
+            if str(getattr(s.document, "source_preset_id", "") or "") == preset_id
+        )
+
+    def _advance_batch_close(self) -> bool:
+        """逐个关闭 `_batch_close_documents` 里的文档。
+
+        ## 为什么按文档引用而不是下标
+
+        每关掉一个，后面所有下标都会前移。用下标做迭代器会关错甚至越界。
+        `Document` 对象在整个生命周期里是稳定的，用它做标识最安全。
+
+        ## 为什么遇到脏文档就返回
+
+        未保存修改必须由用户决定保存还是丢弃。这里只负责「发现脏文档 → 弹确认框
+        → 停住」，真正的续跑由 `saveAndClose` / `discardAndClose` 在用户选择后
+        调回来。中途返回 `False` 不代表失败，是「等用户决定」。
+        """
+        targets = self._batch_close_documents
+        if targets is None:
+            return False
+
+        for document in list(targets):
+            index = next(
+                (i for i, s in enumerate(self._sessions) if s.document is document),
+                -1,
+            )
+            if index < 0:
+                # 已经被关掉了（比如用户连点）
+                targets.remove(document)
+                continue
+            session = self._sessions[index]
+            if bool(getattr(document, "is_modified", False)):
+                self.activateDocument(index)
+                self._set_pending_close_index(index)
+                self.closeConfirmationRequested.emit(index, self._title_for(session))
+                return False
+            self._close_session(index)
+            targets.remove(document)
+
+        self._batch_close_documents = None
+        return True
+
     def _advance_close_others(self) -> bool:
         keep_document = self._close_others_keep_document
         if keep_document is None:
@@ -534,6 +656,7 @@ class WorkspaceSessionViewModel(QAbstractListModel):
     def cancelClose(self) -> None:
         self._set_pending_close_index(-1)
         self._close_others_keep_document = None
+        self._batch_close_documents = None
         state_changed = self._application_close_pending or self._application_close_approved
         self._application_close_pending = False
         self._application_close_approved = False
@@ -549,6 +672,13 @@ class WorkspaceSessionViewModel(QAbstractListModel):
             self._emit_row_changed(index)
             self._set_pending_close_index(-1)
             self._advance_application_close()
+            return True
+        if self._batch_close_documents is not None:
+            # 批量关：用户选了「不保存」，清掉脏标记后继续关下一个
+            self._sessions[index].document.is_modified = False
+            self._emit_row_changed(index)
+            self._set_pending_close_index(-1)
+            self._advance_batch_close()
             return True
         if self._close_others_keep_document is not None:
             self._set_pending_close_index(-1)
@@ -578,6 +708,19 @@ class WorkspaceSessionViewModel(QAbstractListModel):
             self._set_pending_close_index(-1)
             self._advance_application_close()
             return True
+        if self._batch_close_documents is not None:
+            # 批量关：保存完成，继续关下一个。
+            #
+            # ⚠️ 这里显式清脏标记，不依赖 `saveDocumentTo` 内部一定清。
+            # 真实实现（`document.save_document` 成功后置 `is_modified = False`）
+            # 确实会清，但这是**隐含契约**：若将来换成"另存为"或"只更新路径"
+            # 的变体，标记没清就会让 `_advance_batch_close` 再次看到脏文档、
+            # 再弹一次确认框 —— 表现为「保存了又问我保存」。显式清掉更稳。
+            self._sessions[index].document.is_modified = False
+            self._emit_row_changed(index)
+            self._set_pending_close_index(-1)
+            self._advance_batch_close()
+            return True
         if self._close_others_keep_document is not None:
             self._set_pending_close_index(-1)
             result = self._close_session(index)
@@ -599,6 +742,20 @@ class WorkspaceSessionViewModel(QAbstractListModel):
             return False
 
         if len(self._sessions) == 1:
+            # ---- 关掉最后一个标签 ----
+            #
+            # ⚠️ 这里**故意**让 count 变成 0，不把 replacement 加回 `_sessions`。
+            #
+            # 设计：标签栏表示「用户主动打开的文档」。关掉最后一个之后标签栏空掉
+            # 是符合直觉的（浏览器也是这样），而 workspace 里换上一张空白画布
+            # 保证画布区还有东西可画。
+            #
+            # 2026-11-16 我一度以为"replacement 漏了 append"是个 bug 而"修"了它，
+            # 结果 `test_closing_last_tab_does_not_insert_an_unrequested_document`
+            # 和 `test_discard_close_can_leave_workbench_without_tabs` 立刻红 ——
+            # 那两条测试守的正是「不要插入未经请求的文档」。
+            # 判断依据：`workspace.document is not original` 且新画布是 1080×1350
+            # 已经证明 replacement 确实生效了，只是不进列表。
             old_document = self._sessions[0].document
             self._remove_session(0)
             replacement = Document()

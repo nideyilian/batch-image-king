@@ -11,7 +11,36 @@ print = _safe_print
 class DocumentLayers:
     """Document 方法拆分 mixin，保持与 Document 完全兼容（通过多重继承组合）。"""
 
-    def add_layer(self, name, x, y, width, height, image_source=None, use_original_size=False, is_folder=True):
+    def add_layer(
+        self,
+        name,
+        x,
+        y,
+        width,
+        height,
+        image_source=None,
+        use_original_size=False,
+        is_folder=True,
+        *,
+        save_history=True,
+    ):
+        """新增图层。
+
+        ``save_history=False``：调用方自己负责历史快照。
+
+        ## 什么时候该传 False（2026-11-17 加）
+
+        批量场景（如「自动抠图拆分」一次加 9 个图层）里，每个 ``add_layer``
+        都存一条「添加图层前」，撤销栈会变成：
+
+            ['添加图层前', '添加图层前', ..., '自动抠图拆分 9 个素材']
+
+        用户按一次 Ctrl+Z 只回退 1 个图层，要按 10 次才能撤掉整批 ——
+        与「一次操作一次撤销」的直觉严重不符。
+
+        传 False 后由调用方在开头存一次基线、末尾存一次结果，
+        撤销一次即撤掉整批。
+        """
         # 尺寸归一化：Layer 构造走 set_property(validate=False) 直接写值，
         # 负宽高会一路流到下游 —— selectionBounds 算出 (x, y, -50, -50)，
         # 选中框在 QML 里变成负尺寸，命中测试返回 -1，图层静默「消失」。
@@ -22,8 +51,9 @@ class DocumentLayers:
         except (TypeError, ValueError):
             width, height = 1, 1
 
-        # 保存当前状态
-        self.save_state("添加图层前")
+        # 保存当前状态（批量调用方可关闭，见 save_history 参数说明）
+        if save_history:
+            self.save_state("添加图层前")
         
         # 使用新的Layer模型，支持形状功能
         # 自动判断图像源类型，避免单文件被当作文件夹导致加载失败
@@ -66,9 +96,10 @@ class DocumentLayers:
         self.layer_selected.emit(self.selected_layer_index)
         self.layers_selection_changed.emit(list(self.selected_layer_indices))
         
-        # 保存添加后的状态
-        self.save_state("添加图层")
-        
+        # 保存添加后的状态（批量调用方可关闭，见 save_history 参数说明）
+        if save_history:
+            self.save_state("添加图层")
+
         return layer
     
 

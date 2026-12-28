@@ -9,6 +9,8 @@ import os
 import builtins
 from functools import wraps
 from typing import Optional
+
+import numpy as np
 from PIL import Image
 
 # 默认关闭快速渲染器调试输出，避免预览阶段高频 I/O 导致掉帧
@@ -55,6 +57,7 @@ def _serialized_preview(method):
 
 # 导入新的智能缓存系统
 # 导入智能内存管理系统
+from ..utils import rust_accel
 from .intelligent_memory_manager import register_image_for_tracking
 from .render_diagnostics import log_branch
 import logging
@@ -531,7 +534,21 @@ class FastRendererPreview(object):
         render_width = max(1, int(round(document.canvas_width * render_scale)))
         render_height = max(1, int(round(document.canvas_height * render_scale)))
         # 创建画布
-        composition = Image.new('RGBA', (render_width, render_height), (0, 0, 0, 0))
+        #
+        # ---- ndarray 累加器（2026-11-13）----
+        #
+        # 为什么不用 `Image.new('RGBA', ...)`：
+        # `normal` 是绝大多数图层的模式，而 Rust 的零拷贝合成需要
+        # **可写**缓冲。`np.asarray(PIL.Image)` 给的是只读视图
+        # （WRITEABLE=False），Rust 写不进去；转可写就得 `np.array()`
+        # 拷一次，4000×4000 上这一拷正好把 1.63× 的优势吃光（实测 0.72×）。
+        #
+        # 改成 ndarray 之后，整条渲染循环里画布**始终是可写缓冲**，
+        # 每层合成都能走 Rust 就地（实测 1.58~1.90×），
+        # 只在返回前转一次 PIL。
+        #
+        # 外部契约完全不变：本函数仍然返回 `Image.Image`。
+        composition_arr = np.zeros((render_height, render_width, 4), dtype=np.uint8)
         export_trace_enabled = bool(getattr(document, '_export_debug_trace_enabled', False))
         export_trace_task = str(getattr(document, '_export_debug_trace_task', '') or '')
         export_trace_layer_paths = getattr(document, '_export_debug_trace_layer_paths', {}) or {}
@@ -555,7 +572,21 @@ class FastRendererPreview(object):
         # 获取可见图层（会话缓存，避免每张图重复 O(N^2) 的组可见性展开）
         visible_layers = self._get_visible_layers_cached(document, skip_layer_index)
         if not visible_layers:
-            return composition
+            return Image.fromarray(composition_arr, 'RGBA')
+
+        # ---- 并行预解码（2026-11-13）----
+        #
+        # 首帧的最大开销是**图层图片解码**，不是合成。
+        # 用真实素材实测（8 张 13.2MB，2730×1535 起）：串行 329.7ms，
+        # 并行 3 线程 163.2ms（2.02×），再往上加线程无收益（I/O 带宽到顶）。
+        #
+        # 做法：渲染循环开始前，把可见图层引用的图片**并行**读进各自的
+        # `_cached_source_image`。循环里的 `_load_and_process_image` 会命中
+        # 这个缓存，不再逐张同步解码。
+        #
+        # 不侵入原逻辑：只写缓存字段，不改 `_load_and_process_image` 一行。
+        # 任何失败都静默跳过（该图层退回自己同步解码，行为不变）。
+        self._preload_layer_images_parallel(document, visible_layers)
 
         size_match_overrides = self._build_size_match_overrides(
             document=document,
@@ -650,18 +681,174 @@ class FastRendererPreview(object):
                 img_for_pos = self._scale_layer_for_interactive_preview(
                     img_for_pos, render_scale, cache_key_part=(scaled_cache_key, is_mirror)
                 )
-                composition = self._fast_composite(
-                    composition,
+                # 就地合成：直接改写 numpy 累加器，零整图拷贝。
+                # 失败（Rust 不可用 / 不支持的组合）时回退到 PIL 路径，
+                # 并从 ndarray 重建一次 PIL 画布再走老逻辑。
+                if not self._composite_into_array(
+                    composition_arr,
                     img_for_pos,
                     draw_x,
                     draw_y,
                     opacity,
-                    preview_mode,
                     blend_mode,
-                    low_quality_preview=low_quality_preview
+                    preview_mode,
+                    low_quality_preview,
+                ):
+                    composition_img = self._fast_composite(
+                        Image.fromarray(composition_arr, 'RGBA'),
+                        img_for_pos,
+                        draw_x,
+                        draw_y,
+                        opacity,
+                        preview_mode,
+                        blend_mode,
+                        low_quality_preview=low_quality_preview,
+                    )
+                    composition_arr = np.asarray(composition_img, dtype=np.uint8).copy()
+
+        return Image.fromarray(composition_arr, 'RGBA')
+
+    def _composite_into_array(
+        self,
+        canvas: "np.ndarray",
+        foreground,
+        pos_x: int,
+        pos_y: int,
+        opacity: float,
+        blend_mode: str,
+        preview_mode: bool,
+        low_quality_preview: bool = False,
+    ) -> bool:
+        """把 `foreground` 就地合成进 `canvas`（ndarray），返回是否成功。
+
+        只有「Rust 零拷贝能用且语义等价」的情况才返回 True；
+        其余返回 False，由调用方回退到 `_fast_composite` 的 PIL 路径。
+
+        ## 什么情况下回退
+
+        * `low_quality_preview` —— 该模式还要走降采样/低质量逻辑，不复刻
+        * 非 `normal` 模式 —— 走 `composite_layer` 的常规路径（已有 Rust 加速）
+        * 前景不是 RGBA
+        * Rust 不可用
+
+        ## 语义等价
+
+        `normal` + `opacity=1.0` 且 `foreground` 已按 `draw_x/draw_y` 定位时，
+        `UnifiedAlphaCompositor.composite_layer(in_place=True)` 与
+        `composite_inplace` 结果逐位相同（已由
+        `spike/r2-resample/verify_composite_inplace.py` 的 24 项对照验证）。
+        """
+        if preview_mode and low_quality_preview:
+            return False
+        if str(blend_mode).lower() not in ('normal', 'normal_composite', ''):
+            return False
+        if getattr(foreground, 'mode', None) != 'RGBA':
+            return False
+        return rust_accel.composite_layer_inplace(
+            canvas, foreground, (pos_x, pos_y), opacity=opacity, blend_mode='normal'
+        )
+
+    # ---------------------------------------------------------------- 并行预解码
+
+    #: 预解码线程数上限。
+    #
+    # 实测（真实素材 8 张 13.2MB）：2 线程 1.72×、3 线程 2.02×、
+    # 4/6 线程仍是 2.02× —— I/O 带宽先到顶，再加线程没意义。
+    # 取 3 作为默认，并允许用 BTPW_DECODE_THREADS 覆盖。
+    _DECODE_THREADS = 3
+
+    def _preload_layer_images_parallel(self, document, layers) -> None:
+        """把图层图片并行解码进各自的源图缓存。
+
+        ## 为什么需要
+
+        首帧里解码占约 75% 的时间。`_load_and_process_image` 是逐层同步
+        读盘的，5~8 张 2MB+ 的图叠加起来就是几百毫秒。
+
+        ## 为什么用线程而不是进程
+
+        PNG/JPEG 解码时 PIL 的 C 层会释放 GIL，所以线程能真并行。
+        而且线程不涉及序列化/进程启动开销，改动量最小。
+
+        ## 安全边界
+
+        * 只处理「有 current_image_path 且文件存在」的普通图层
+        * 文字图层、内存图源、绑定图层一律跳过
+        * 写入前先比对缓存是否已命中，避免重复解码
+        * 任何异常都吞掉 —— 失败的图层退回自己同步解码
+        """
+        import os as _os
+        from concurrent.futures import ThreadPoolExecutor
+
+        try:
+            threads = int(_os.environ.get("BTPW_DECODE_THREADS", "") or self._DECODE_THREADS)
+        except (TypeError, ValueError):
+            threads = self._DECODE_THREADS
+        if threads <= 1 or len(layers) < 2:
+            return
+
+        # 只挑真正要读盘的图层
+        targets = []
+        seen = set()
+        for layer in layers:
+            try:
+                if type(layer).__name__ == "TextLayer":
+                    continue
+                path = getattr(layer, "_current_image_path", None) or getattr(
+                    layer, "current_image_path", None
                 )
-        
-        return composition
+                if not path:
+                    continue
+                norm = layer._normalize_image_path(path)
+                if not norm or not _os.path.isfile(norm):
+                    continue
+                # 已缓存同一路径就不必再读
+                cached_path = getattr(layer, "_cached_source_path", None)
+                if getattr(layer, "_cached_source_image", None) is not None and layer._paths_equal(
+                    cached_path, norm
+                ):
+                    continue
+                key = (id(layer), norm)
+                if key in seen:
+                    continue
+                seen.add(key)
+                targets.append((layer, norm))
+            except Exception:  # noqa: BLE001 - 预解码是纯优化，任何异常都跳过
+                logger.debug("预解码：收集目标失败，跳过", exc_info=True)
+
+        if len(targets) < 2:
+            return
+
+        def _decode(item):
+            layer, norm = item
+            try:
+                from PIL import Image as _Image
+
+                img = _Image.open(norm)
+                try:
+                    img.load()
+                except Exception:  # noqa: BLE001
+                    return
+                if img.mode != "RGBA":
+                    img = img.convert("RGBA")
+                # 直接写缓存字段，与 _load_and_process_image 的判定口径一致。
+                #
+                # ⚠️ 这里**不 copy**：`img` 是我们自己 open 出来的、独占的、
+                # 已经 load() 过的对象，画布上没有人还引用它。
+                # 早先多写了一次 `img.copy()`，8 张 2MB+ 的图白拷 120ms
+                # （实测预解码 163ms 被拖到 282ms）。
+                # `_load_and_process_image` 每次都 `self._cached_source_image.copy()`
+                # 再处理，所以缓存里的这份不会被下游改写。
+                layer._cached_source_image = img
+                layer._cached_source_path = norm
+            except Exception:  # noqa: BLE001 - 单张失败不影响其他
+                logger.debug("预解码失败：%s", item[1], exc_info=True)
+
+        try:
+            with ThreadPoolExecutor(max_workers=min(threads, len(targets))) as pool:
+                list(pool.map(_decode, targets))
+        except Exception:  # noqa: BLE001
+            logger.debug("并行预解码整体失败，退回同步解码", exc_info=True)
 
     def _get_interactive_render_scale(self, document, preview_mode: bool, low_quality_preview: bool) -> float:
         """Return a temporary downsample ratio for interactive preview only.

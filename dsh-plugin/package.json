@@ -1,0 +1,26 @@
+{
+  "name": "dsh-plugin-batch-image-king",
+  "version": "1.5.0",
+  "description": "DeepSeek Harness 插件：桥接本地批图王桌面端，支持启动、打开 .cmp 模板与无头批量导出",
+  "main": "lib/index.js",
+  "author": "nideyilian",
+  "license": "MIT",
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh-plugin",
+    "batch-image-king",
+    "image",
+    "tools"
+  ],
+  "dsh": {
+    "name": "批图王 · 批量出图桥接",
+    "category": "tools",
+    "bundle": {
+      "patch": "patches/bundle.yaml"
+    }
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

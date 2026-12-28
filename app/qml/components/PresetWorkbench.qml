@@ -4,7 +4,11 @@ import QtQuick.Layouts
 import Qt5Compat.GraphicalEffects
 import "."
 
-// 预设工作台（三栏）：左侧导航 / 中间卡片网格 / 右侧检查器。
+// 预设库（三栏）：左侧导航 / 中间卡片网格 / 右侧检查器。
+//
+// 命名说明：「预设库」是页面的正式名字。历史上它被叫过「预设中心」
+//（顶栏文案）、「预设工作台」（页面标题）、「项目预设」（旧抽屉标题），
+// 四个名字指同一个东西，是最容易让人迷路的地方之一。统一为「预设库」。
 //
 // 设计依据（见 docs/preset-workbench-design.md）：
 // - Figma 文件浏览器的「最近 / 星标」侧栏 + 缩略图卡片
@@ -21,7 +25,34 @@ Item {
 
     // ---- 对外接口 ----
     property var vm: null                 // PresetManagerViewModel
-    property bool busy: false
+
+    // 只读的忙碌态，直接跟随 `vm.busy`。
+    //
+    // ⚠️ 这原来是个 `property bool busy: false`，**全文件没有任何赋值**，
+    // 于是唯一读它的地方（顶部「保存当前文档为预设」按钮的
+    // `enabled: !root.busy`）永远是 true —— 写盘期间照样能连点。
+    // 同页其余 19 处用的都是 `vm.busy`，这里改成跟随同一个源，避免第二份真值。
+    //
+    // ⚠️ 别写 `bool(vm.busy)` —— QML 里**没有** `bool()` 这个函数，
+    // 那是 Python 写法。实际报错是运行时 `ReferenceError: bool is not defined`，
+    // 而且只在属性求值时抛，容易漏。`vm ? vm.busy : false` 用 truthy 语义就够，
+    // 声明类型的 `bool` 会自动转换。
+    readonly property bool busy: vm ? vm.busy : false
+
+    // 是否有二级弹窗（确认框 / 右键菜单 / 重命名框）开着。
+    //
+    // 用途：Main 的窗口级 Esc 要靠它判断「现在按 Esc 是关弹窗还是退出工作台」。
+    // 不区分的话，用户在「关闭这个标签页？」确认框上按 Esc，会把整个工作台关掉。
+    //
+    // 这里把 5 个弹窗都收进来，漏一个就会出现"按 Esc 退太深"的体验问题。
+    readonly property bool hasOpenPopup: renameCategoryDialog.opened
+                                         || deleteCategoryConfirm.opened
+                                         || categoryMenu.opened
+                                         || cardContextMenu.opened
+                                         || tabRowMenu.opened
+                                         || closeTabDialog.opened
+                                         || clearTabsDialog.opened
+
     signal requestClose()
     signal requestLoad(string presetId)
     signal requestDuplicate(string presetId)
@@ -64,6 +95,8 @@ Item {
     property string pendingDeleteCategory: ""
     // 正在重命名的分类名（空串表示没有）
     property string pendingRenameCategory: ""
+    // 分类行「…」菜单作用的分类名（空串表示菜单未打开）
+    property string contextCategory: ""
     property bool editorDirty: false
     property string editorName: ""
     property string editorDescription: ""
@@ -225,14 +258,14 @@ Item {
                 cancelTabRename()
             closeTabDialog.close()
             if (result.remaining <= 0) {
-                // 关到空：等同清空，给撤销入口
-                requestToastWithUndo("已关闭最后一页（" + result.title + "）", result.undo_token)
+                // 删到空：等同清空，给撤销入口
+                requestToastWithUndo("已删除最后一页（" + result.title + "）", result.undo_token)
             } else {
-                requestToast("已关闭「" + result.title + "」，剩余 " + result.remaining + " 页")
+                requestToast("已从预设删除「" + result.title + "」，剩余 " + result.remaining + " 页")
             }
             return
         }
-        closeTabDialog.errorMessage = (result && result.message) || "关闭失败"
+        closeTabDialog.errorMessage = (result && result.message) || "删除失败"
     }
 
     /// 把工作区里该预设的标签页内容覆盖保存回卡片。
@@ -443,6 +476,40 @@ Item {
         color: Theme.bgApp
     }
 
+    // ---- 全页输入遮罩：把鼠标事件挡在工作台这一层 ----
+    //
+    // ## 为什么必须有
+    //
+    // 工作台是盖在编辑器上的浮层（`z: 900`）。原来根节点是裸 `Item`，
+    // 只有卡片/按钮这些实际控件接收事件 —— **中间的空白区域没有接收者**，
+    // 点击会一路穿透到下面 `canvasWorkspace` 的
+    // `MouseArea { id: canvasPointer; anchors.fill: parent }` 上。
+    //
+    // 后果是：在工作台点空白处，实际是在操作看不见的画布（选中图层、
+    // 开始框选、甚至双击进文字编辑）。这类"看不见的操作"最难排查 ——
+    // 用户以为自己只是点了一下背景。
+    //
+    // 这个透明 Rectangle 覆盖整页、吃掉所有按键与滚轮，让事件到此为止。
+    // 显式 `acceptedButtons: 全选` + `preventStealing` 是为了不让任何
+    // 边缘手势被下层抢走。
+    //
+    // ⚠️ z 必须是 -1：它是**背景遮罩**，要压在控件之下、底色之上。
+    //   放 0 会盖住卡片，放负数才是"垫在内容下面但仍然接收点击"。
+    Rectangle {
+        anchors.fill: parent
+        color: "transparent"
+        z: -1
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            // 滚轮/触控板也吃掉，避免下层画布跟着滚动缩放
+            onWheel: wheel => wheel.accepted = true
+            // 空白处点击不做事（不是"点遮罩关闭"，工作台是首页不是模态框）
+            onClicked: {}
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -504,7 +571,7 @@ Item {
                 }
 
                 Text {
-                    text: "预设工作台"
+                    text: "预设库"
                     color: Theme.textPrimary
                     font.family: Theme.displayFont
                     font.pixelSize: Theme.fontSizeLg
@@ -727,8 +794,17 @@ Item {
                                     renamable: modelData.name !== "未分类"
                                     deletable: modelData.name !== "未分类"
                                     onClicked: root.applyCategory(modelData.name)
-                                    onRenameRequested: root.pendingRenameCategory = modelData.name
-                                    onDeleteRequested: root.pendingDeleteCategory = modelData.name
+                                    onMenuRequested: {
+                                        root.contextCategory = modelData.name
+                                        // 显式给坐标：无参 popup() 走「当前光标位置」，
+                                        // 用键盘或脚本触发时光标不在这里，菜单会飘到
+                                        // 窗口角落（实测出现在右下角）。锚在行右下角，
+                                        // 横向按菜单宽度收进窗口内。
+                                        var pt = mapToItem(root, width - 8, height - 4)
+                                        categoryMenu.popup(
+                                            Math.max(8, Math.min(pt.x, root.width - 268)),
+                                            pt.y)
+                                    }
                                 }
                             }
                         }
@@ -779,15 +855,6 @@ Item {
                             }
                             onClicked: applyNow()
                         }
-                    }
-
-                    TinyLabel {
-                        Layout.leftMargin: 14
-                        Layout.rightMargin: 14
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: "悬停分类可重命名或删除；预设归属在右侧检查器里改"
-                        color: Theme.textMuted
                     }
                 }
 
@@ -1328,7 +1395,7 @@ Item {
                                         iconColor: enabled ? Theme.textSecondary : Theme.textDisabled
                                     }
                                     Text {
-                                        text: "清空全部"
+                                        text: "全部删除"
                                         color: enabled ? Theme.textSecondary : Theme.textDisabled
                                         font.family: Theme.bodyFont
                                         font.pixelSize: Theme.fontSize2Xs
@@ -1889,6 +1956,28 @@ Item {
         }
     }
 
+    // ---- 分类行「…」/ 右键菜单 ----
+    //
+    // 重命名与删除都放在这里，而不是把两个图标并排钉在行尾：
+    // 分类行只有 208px 宽，塞不下第二个「常驻但出现即挤掉计数」的按钮，
+    // 而菜单项是自带文字标签的，不依赖 tooltip 解释图标含义。
+    AppMenu {
+        id: categoryMenu
+
+        ShapeMenuItem {
+            text: "重命名分类…"
+            enabled: root.contextCategory.length > 0 && root.vm && !root.vm.busy
+            onTriggered: root.pendingRenameCategory = root.contextCategory
+        }
+        MenuSeparator { }
+        ShapeMenuItem {
+            // 删除要二次确认（弹窗），所以带省略号
+            text: "删除分类…"
+            enabled: root.contextCategory.length > 0 && root.vm && !root.vm.busy
+            onTriggered: root.pendingDeleteCategory = root.contextCategory
+        }
+    }
+
     // ---- 卡片右键菜单 ----
     //
     // 为什么加在卡片上：卡片操作条已经有 5 个按钮（打开/批量/收藏/复制/删除），
@@ -1926,7 +2015,7 @@ Item {
         ShapeMenuItem {
             // 需要至少 2 页：只有一页时「清空全部」等同删除整卡内容，
             // 与「删除预设」语义混淆（详见设计文档 1.3）
-            text: "清空全部标签页…"
+            text: "删除预设的全部页…"
             enabled: {
                 if (!root.vm || root.vm.busy) return false
                 var item = root.presetById(root.contextMenuPresetId)
@@ -1971,7 +2060,7 @@ Item {
         MenuSeparator { }
         ShapeMenuItem {
             // 危险操作，与「清空全部」之间加分隔线，避免误点
-            text: "关闭本页"
+            text: "从预设中删除这一页"
             enabled: root.vm && !root.vm.busy
             onTriggered: root.requestCloseTab(root.contextTabIndex)
         }
@@ -1990,7 +2079,7 @@ Item {
         height: 200
         modal: true
         closePolicy: Popup.CloseOnEscape
-        title: "关闭这个标签页？"
+        title: "从预设中删除这一页？"
 
         contentItem: ColumnLayout {
             anchors.fill: parent
@@ -2006,10 +2095,15 @@ Item {
                     var idx = root.pendingCloseTabIndex
                     var name = (item && idx >= 0 && idx < item.tabTitles.length)
                                ? item.tabTitles[idx].title : ""
-                    return "「" + name + "」的图层内容将被删除，无法恢复。"
+                    return "「" + name + "」的图层内容将从预设中删除，无法恢复。"
                 }
             }
 
+            // ⚠️ 这段是消歧义的关键，别删。
+            //
+            // 「关闭标签页」在编辑器里是关视图（.cmp 不动），在这里却是删数据。
+            // 同一个词两种后果，是用户最容易误操作的地方。这里明确写清
+            // "不影响编辑器中已打开的标签页"，把两条语义分开。
             TinyLabel {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
@@ -2018,8 +2112,8 @@ Item {
                     var item = root.presetById(root.selectedId)
                     // 最后一页：说明会变成空预设，且预设本身保留
                     if (item && item.documentCount <= 1)
-                        return "这是该预设的最后一页。关闭后预设会变为空状态，但预设本身、分类与标签都会保留。"
-                    return "其余标签页与预设本身不受影响。"
+                        return "这是该预设的最后一页。删除后预设会变为空状态，但预设本身、分类与标签都会保留。编辑器中已打开的标签页不受影响。"
+                    return "其余页与预设本身不受影响。编辑器中已打开的标签页不受影响。"
                 }
             }
 
@@ -2075,7 +2169,7 @@ Item {
         height: 248
         modal: true
         closePolicy: Popup.CloseOnEscape
-        title: "关闭全部标签页？"
+        title: "删除预设的全部页？"
 
         function openFor(presetId) {
             errorMessage = ""
@@ -2096,15 +2190,15 @@ Item {
                 text: {
                     var item = root.presetById(root.pendingClearTabsId)
                     var n = item ? item.documentCount : 0
-                    return "将清空「" + (item ? item.name : "") + "」中的 " + n
-                           + " 个标签页，此操作不可撤销。"
+                    return "将删除「" + (item ? item.name : "") + "」中的 " + n
+                           + " 页内容，此操作不可撤销。"
                 }
             }
 
             TinyLabel {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: "预设本身、分类与标签会保留。已打开到工作区的标签页不受影响。"
+                text: "预设本身、分类与标签会保留。编辑器里已打开的标签页默认不受影响（可在下方勾选一并关闭）。"
                 color: Theme.textMuted
             }
 
@@ -2126,7 +2220,10 @@ Item {
                 }
                 TinyLabel {
                     Layout.fillWidth: true
-                    text: "同时关闭工作区中来自此预设的标签页"
+                    // 「关闭工作区标签页」这里是**真的关视图**（不删文件），
+                    // 与上面的「删除页内容」是两件事，措辞上要分开，
+                    // 否则用户会以为勾选等于双重删除。
+                    text: "同时从编辑器关闭这些页对应的标签页（只是关窗口，已保存的文件不受影响）"
                     color: Theme.textSecondary
                     wrapMode: Text.Wrap
                 }
@@ -2335,8 +2432,7 @@ Item {
         property bool deletable: false
         property bool renamable: false
         signal clicked()
-        signal renameRequested()
-        signal deleteRequested()
+        signal menuRequested()
 
         implicitHeight: 30
         color: active ? Theme.bgSelected : (rowHover.hovered ? Theme.bgHover : "transparent")
@@ -2355,7 +2451,16 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: navRow.clicked()
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: mouse => {
+                if (mouse.button === Qt.RightButton) {
+                    // 右键和行尾「…」唤起同一个菜单，给熟练用户一条更快的路
+                    if (navRow.renamable || navRow.deletable)
+                        navRow.menuRequested()
+                    return
+                }
+                navRow.clicked()
+            }
         }
 
         RowLayout {
@@ -2378,9 +2483,9 @@ Item {
                 elide: Text.ElideRight
             }
             Text {
+                // 「…」用 opacity 而不是 visible 隐藏，始终占位 —— 悬停时行宽不跳，
+                // 计数也就不必跟着躲起来了。
                 visible: navRow.count >= 0
-                         && !((navRow.renamable || navRow.deletable)
-                              && (rowHover.hovered || navRow.active))
                 text: navRow.count
                 color: Theme.textMuted
                 font.family: Theme.dataFont
@@ -2391,49 +2496,31 @@ Item {
                 horizontalAlignment: Text.AlignRight
             }
 
-            // 重命名分类：和删除一起只在悬停/选中时露出。
+            // 行尾「…」：一个入口收起重命名和删除。
+            // 原来这里是并排的铅笔 + 垃圾桶（各 18×18），只在悬停/选中时出现，
+            // 还得靠侧栏底部那行「悬停分类可重命名或删除」才找得到 —— 入口藏在
+            // 悬停上不可发现，目标尺寸也低于 24×24 的可点下限。合成一个「…」后
+            // 说明文案可以整段删掉，右键也能唤起同一个菜单。
+            //
+            // 用 opacity 而不是 visible 隐藏：始终占位，悬停时整行宽度不跳。
+            // 外层 Item 常驻 24px：没有菜单的行（全部预设/最近使用/收藏/未分类）也留
+            // 同样宽的槽位，否则每个分类的计数会比上面三行的计数左移 24px，
+            // 侧栏右列看起来是歪的。
             Item {
-                Layout.preferredWidth: 18
-                Layout.preferredHeight: 18
-                visible: navRow.renamable && (rowHover.hovered || navRow.active)
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 24
 
-                AppIcon {
-                    anchors.centerIn: parent
-                    iconName: AppIcons.pencil
-                    iconSize: 12
-                    iconColor: renameMouse.containsMouse ? Theme.accent : Theme.textMuted
-                }
-                MouseArea {
-                    id: renameMouse
+                // 不给 tooltip —— 菜单项自带文字，tooltip 会浮在「分类」标题上挡字。
+                IconButton {
                     anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: navRow.renameRequested()
-                    ToolTip.delay: 500
-                    ToolTip.visible: containsMouse
-                    ToolTip.text: "重命名分类"
-                }
-            }
-
-            // 删除分类：默认藏起来，悬停/选中才露出，避免侧栏一片叉号。
-            // 用 Item 占位保证不悬停时行宽不跳。
-            Item {
-                Layout.preferredWidth: 18
-                Layout.preferredHeight: 18
-                visible: navRow.deletable && (rowHover.hovered || navRow.active)
-
-                AppIcon {
-                    anchors.centerIn: parent
-                    iconName: AppIcons.trash
-                    iconSize: 12
-                    iconColor: delMouse.containsMouse ? Theme.danger : Theme.textMuted
-                }
-                MouseArea {
-                    id: delMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: navRow.deleteRequested()
+                    buttonSize: 24
+                    iconSize: 14
+                    iconName: AppIcons.more
+                    tooltip: ""
+                    visible: navRow.renamable || navRow.deletable
+                    opacity: (rowHover.hovered || navRow.active) ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: 90 } }
+                    onClicked: navRow.menuRequested()
                 }
             }
         }

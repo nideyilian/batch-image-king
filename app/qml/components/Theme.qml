@@ -156,15 +156,14 @@ QtObject {
     readonly property int inspectorSectionGutter: 12
     readonly property int inspectorPairBreakpoint: 320
     readonly property int inspectorTextEditorMaxWidth: 400
-    readonly property int inspectorWSelect: 160
-    readonly property int inspectorWInput: 160
-    readonly property int inspectorWPair: 72
+    // 输入类控件（ValueBox / SelectBox / FontSelectBox / ColorValueField）在检查器里
+    // 一律满宽：组件根节点自带 `Layout.fillWidth: true`，调用方写 Layout.preferredWidth
+    // 是无效的。2026-11-05 删掉了 37 处这样的死声明与 inspectorWSelect/Input/Pair/Swatch
+    // 四个令牌（值都是 160/72，从来没有生效过）。想让某个字段定宽，必须给组件传
+    // `fullWidth: false`（SelectBox 支持）或另起手写控件。
     readonly property int inspectorWSliderVB: 56
-    readonly property int inspectorWSwatch: 160
-    // 检查器里的分段控件（SegmentedControl 与手写模式行）一律满宽：同一列还有输入框，
-    // 满宽才能和输入框对齐。想固定宽度必须同时设 `fillWidth: false`，
-    // 只写 Layout.preferredWidth 会被组件内部的 fillWidth 覆盖
-    // （曾经有 9 处这样的死声明，2026-11-05 已删/改为满宽）。
+    // 下面两个落在**手写 Row** 上（不是上面的输入组件），因此确实生效：
+    // 绑定行是两段胶囊、对齐行是三键一排，各自 160。
     readonly property int inspectorWAlign: 160
     readonly property int inspectorWBind: 160
 }
