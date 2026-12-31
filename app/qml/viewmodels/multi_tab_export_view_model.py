@@ -19,6 +19,8 @@ from PySide6.QtCore import (
     Slot,
 )
 
+from app.models.batch_export_coordinator import MAX_EXPORT_COUNT
+
 
 class _MultiTabExportSignals(QObject):
     documentStarted = Signal(int)
@@ -299,7 +301,7 @@ class MultiTabExportViewModel(QAbstractListModel):
 
     @Slot(int, int, result=bool)
     def setDocumentCount(self, row: int, count: int) -> bool:
-        if self._running or not 0 <= int(row) < len(self._entries) or not 1 <= int(count) <= 10000:
+        if self._running or not 0 <= int(row) < len(self._entries) or not 1 <= int(count) <= MAX_EXPORT_COUNT:
             return False
         self._entries[int(row)]["count"] = int(count)
         self._emit_row(int(row))

@@ -46,7 +46,7 @@ def test_batch_export_rejects_invalid_parameters(tmp_path: Path):
     view_model.outputDirectory = str(tmp_path)
     view_model.count = 0
     assert view_model.startExport() is False
-    assert "1 到 10000" in view_model.errorMessage
+    assert "1 到 1000000" in view_model.errorMessage
 
     view_model.count = 2
     view_model.filenameTemplate = "  "

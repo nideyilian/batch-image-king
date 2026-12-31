@@ -12,6 +12,7 @@ from weakref import WeakKeyDictionary
 from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from app.models.batch_export_coordinator import MAX_EXPORT_COUNT
 from app.models.document import Document
 
 logger = logging.getLogger(__name__)
@@ -1111,8 +1112,8 @@ class BatchExportViewModel(QObject):
         if self._traverse_mode and self._traverse_count <= 0:
             self._set_error("没有可导出的组合")
             return False
-        if not self._traverse_mode and not 1 <= self._count <= 10000:
-            self._set_error("导出数量必须在 1 到 10000 之间")
+        if not self._traverse_mode and not 1 <= self._count <= MAX_EXPORT_COUNT:
+            self._set_error(f"导出数量必须在 1 到 {MAX_EXPORT_COUNT} 之间")
             return False
         if not 0 <= self._start_index <= 999999999:
             self._set_error("起始序号必须在 0 到 999999999 之间")

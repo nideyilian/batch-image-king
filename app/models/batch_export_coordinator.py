@@ -9,6 +9,9 @@ from typing import Optional, Dict, Any, Tuple
 import os
 from PySide6.QtCore import QObject, Signal
 
+# 批量导出数量上限（单一真相源）。与遍历组合数上限 1,000,000 保持一致。
+MAX_EXPORT_COUNT = 1_000_000
+
 
 class BatchExportCoordinator(QObject):
     """
@@ -74,8 +77,8 @@ class BatchExportCoordinator(QObject):
         if count <= 0:
             return False, "导出数量必须大于0"
         
-        if count > 10000:
-            return False, "导出数量不能超过10000（性能考虑）"
+        if count > MAX_EXPORT_COUNT:
+            return False, f"导出数量不能超过{MAX_EXPORT_COUNT}（性能考虑）"
         
         # 验证文件名模板
         if not filename_template:
