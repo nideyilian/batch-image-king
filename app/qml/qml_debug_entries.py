@@ -57,6 +57,7 @@ def wants_initial_document(args) -> bool:
         or args.show_close_confirm
         or args.show_text_layer_dialog
         or args.show_shaped_layer_dialog
+        or args.show_redbox_template
         or args.show_guides
         or args.show_canvas_presets
         or args.show_project_presets
@@ -458,6 +459,14 @@ def open_debug_dialogs(args, window, workspace, workspace_sessions, debug) -> No
 
         QTimer.singleShot(80, open_shaped_layer_dialog)
 
+    if args.show_redbox_template:
+        def open_redbox_template() -> None:
+            dialog = window.findChild(QObject, "redboxTemplateDialog")
+            if dialog is None or not QMetaObject.invokeMethod(dialog, "openFresh"):
+                debug("redbox template dialog could not be opened")
+
+        QTimer.singleShot(80, open_redbox_template)
+
     if args.show_close_confirm:
         def open_close_confirmation() -> None:
             workspace.document.is_modified = True
@@ -494,6 +503,7 @@ def panels_need_window_grab(args) -> bool:
         or args.show_rename_document
         or args.show_text_layer_dialog
         or args.show_shaped_layer_dialog
+        or args.show_redbox_template
         or args.show_close_confirm
         or args.show_canvas_presets
         or args.show_project_presets

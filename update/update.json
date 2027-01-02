@@ -1,12 +1,12 @@
 {
-  "version": "1.5.1",
-  "release_notes": "批图王 v1.5.1\n请查看仓库更新日志了解本次更新内容。",
-  "download_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.5.1/batch-image-king.exe",
-  "installer_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.5.1/batch-image-king-setup.exe",
+  "version": "1.6.0",
+  "release_notes": "批图王 v1.6.0\n请查看仓库更新日志了解本次更新内容。",
+  "download_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.6.0/batch-image-king.exe",
+  "installer_url": "https://github.com/nideyilian/batch-image-king/releases/download/v1.6.0/batch-image-king-setup.exe",
   "required": false,
-  "published_at": "2026-12-31",
-  "sha256": "f8e29cd5848f4e50625a9d50602cd0b6c92f6857b378b32e7d9371acecd5c095",
-  "installer_sha256": "1bf069febe9faeff136751bb898f196eaa10534294b7c715007f3ed98d1b5840",
-  "signature": "HTPInzpFsATIfEpQoZSvNwFDJZfhn09EmGAoqili/W4n64m7lViVD63O8m8ZR5aWO0lZYmLT5VRQ13xlWeT0Bg==",
+  "published_at": "2027-01-02",
+  "sha256": "002861d50d08184d7ec0b50418700bbaae8da8eaf9a2f0acec5e6f5b0444dbbc",
+  "installer_sha256": "866f1b319d98d47512731df3ffcbcc0c130282447d98c7eac523f6c6065d3783",
+  "signature": "oUBkJWqeAJe+o1cHo5KEpolBLvocOSEocPullfwU6JJlpOAHKl5Nh0lTCIDZWeDJ7f6UcG9hZVIvvHARbsv/Dg==",
   "signature_algorithm": "ed25519"
 }

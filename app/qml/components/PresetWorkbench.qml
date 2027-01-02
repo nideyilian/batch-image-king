@@ -59,6 +59,7 @@ Item {
     signal requestExport(string presetId, string presetName)
     signal requestDelete(string presetId, string presetName)
     signal requestBatchCreate(string presetId)
+    signal requestRedboxTemplate()
     signal requestToast(string message)
 
     // ---- 本地 UI 状态 ----
@@ -692,6 +693,14 @@ Item {
                     buttonSize: 32
                     enabled: !root.busy
                     onClicked: root.requestSaveNew()
+                }
+
+                IconButton {
+                    iconName: AppIcons.imageAdd
+                    tooltip: "红框模板批量贴图…"
+                    buttonSize: 32
+                    enabled: !root.busy
+                    onClicked: root.requestRedboxTemplate()
                 }
 
                 IconButton {

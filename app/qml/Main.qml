@@ -3099,6 +3099,343 @@ ApplicationWindow {
         onAccepted: workspace.addCutoutFolder(selectedFolder.toString())
     }
 
+    // ---- 红框模板批量贴图：识别红框占位 → 生成多页预设 → 模板 × 素材一次导出 ----
+    //
+    // 输入 3 个文件夹（红框标注图 / 干净底图 / 素材）+ 输出目录：
+    //   1) 识别每张标注图里红框的位置与尺寸（红框只是标注，不进成品）；
+    //   2) 每张模板生成一个标签页：干净底图 + 「素材图」占位图层
+    //      （位置尺寸=红框、等比完整放入留白、内容源=素材文件夹）；
+    //   3) 开「遍历组合」多标签导出：模板 × 素材全组合一次输出。
+    FolderDialog {
+        id: redboxMarkedFolderDialog
+        title: "选择红框标注图文件夹"
+        onAccepted: redboxTemplateDialog.markedFolder = selectedFolder.toString()
+    }
+    FolderDialog {
+        id: redboxBackgroundFolderDialog
+        title: "选择干净底图文件夹（不带红框）"
+        onAccepted: redboxTemplateDialog.backgroundFolder = selectedFolder.toString()
+    }
+    FolderDialog {
+        id: redboxAssetsFolderDialog
+        title: "选择素材文件夹（要贴进红框的图片）"
+        onAccepted: redboxTemplateDialog.assetsFolder = selectedFolder.toString()
+    }
+    FolderDialog {
+        id: redboxOutputFolderDialog
+        title: "选择输出文件夹"
+        onAccepted: redboxTemplateDialog.outputFolder = selectedFolder.toString()
+    }
+
+    AppDialog {
+        id: redboxTemplateDialog
+        objectName: "redboxTemplateDialog"
+        anchors.centerIn: parent
+        width: 640
+        height: 672
+        modal: true
+        focus: true
+        padding: 0
+        closePolicy: Popup.CloseOnEscape
+
+        property string markedFolder: ""
+        property string backgroundFolder: ""
+        property string assetsFolder: ""
+        property string outputFolder: ""
+        property string presetName: ""
+        property string perTemplateCount: ""
+        property string outputWidth: ""
+        property string outputHeight: ""
+        property string layerCount: "1"
+        property string fileNameTemplate: "image_{number:04d}"
+        property string fileFormat: "png"
+        property string errorMessage: ""
+
+        function openFresh() {
+            errorMessage = ""
+            open()
+        }
+
+        function folderText(url) {
+            if (!url) return ""
+            var text = String(url)
+            if (text.indexOf("file:///") === 0) {
+                try { text = decodeURIComponent(text.substring(8)) } catch (e) { text = text.substring(8) }
+            }
+            return text
+        }
+
+        function submit() {
+            if (!markedFolder || !backgroundFolder || !assetsFolder || !outputFolder) {
+                errorMessage = "请先选好红框标注图、干净底图、素材、输出四个文件夹"
+                return
+            }
+            if (multiTabExport.running) {
+                errorMessage = "当前导出仍在进行中：请等它完成或先在导出面板取消，再点「生成并导出」"
+                return
+            }
+            var limitText = String(perTemplateCount).trim()
+            var limit = 0
+            if (limitText.length > 0) {
+                limit = parseInt(limitText)
+                if (isNaN(limit) || limit < 1 || limit > 1000000) {
+                    errorMessage = "总张数需填写 1 ~ 1000000 的整数（留空表示每个模板使用全部素材组合）"
+                    return
+                }
+            }
+            var widthText = String(outputWidth).trim()
+            var heightText = String(outputHeight).trim()
+            var outW = 0
+            var outH = 0
+            if (widthText.length > 0 || heightText.length > 0) {
+                if (widthText.length === 0 || heightText.length === 0) {
+                    errorMessage = "输出尺寸需同时填写宽度和高度（都留空表示沿用原图尺寸）"
+                    return
+                }
+                outW = parseInt(widthText)
+                outH = parseInt(heightText)
+                if (isNaN(outW) || isNaN(outH) || outW < 1 || outH < 1 || outW > 20000 || outH > 20000) {
+                    errorMessage = "输出尺寸需填写 1 ~ 20000 的整数（宽、高都填或都留空）"
+                    return
+                }
+            }
+            var layersText = String(layerCount).trim()
+            var layers = parseInt(layersText)
+            if (isNaN(layers) || layers < 1 || layers > 20) {
+                errorMessage = "图层数量需填写 1 ~ 20 的整数"
+                return
+            }
+            errorMessage = ""
+            var result = projectPresets.generateRedboxPreset(markedFolder, backgroundFolder, assetsFolder, presetName, outW, outH, layers)
+            if (!result || !result.ok) {
+                errorMessage = (result && result.message) ? String(result.message) : "生成预设失败"
+                return
+            }
+            multiTabExport.outputDirectory = outputFolder
+            multiTabExport.filenameTemplate = fileNameTemplate.length > 0 ? fileNameTemplate : "image_{number:04d}"
+            multiTabExport.fileFormat = fileFormat
+            multiTabExport.traverseMode = true
+            multiTabExport.flatOutput = true
+            if (limit > 0) {
+                multiTabExport.distributeTotalCount(limit)
+            } else {
+                multiTabExport.clearTraverseLimits()
+            }
+            var planned = multiTabExport.totalImages
+            close()
+            window.closeProjectPresetWorkbench()
+            window.openMultiTabExportDrawer()
+            var started = multiTabExport.startExport()
+            var prefix = result.rebuilt
+                ? ("已按新尺寸/图层重建 " + result.pages + " 个模板，")
+                : (result.reused
+                    ? ("已复用 " + result.pages + " 个模板（未重复生成），")
+                    : ("已生成 " + result.pages + " 个模板，"))
+            if (limit > 0 && planned < limit)
+                prefix += ("可用组合只有 " + planned + " 张，")
+            window.showToast(started
+                ? (prefix + "开始导出 " + planned + " 张")
+                : (prefix + "请检查多标签导出设置后重试"))
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 22
+            spacing: 11
+
+            RowLayout {
+                Layout.fillWidth: true
+                Column {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Text {
+                        text: "红框模板批量贴图"
+                        color: Theme.textPrimary
+                        font.family: Theme.displayFont
+                        font.pixelSize: Theme.fontSizeXl
+                        font.weight: Font.DemiBold
+                    }
+                    TinyLabel { text: "识别红框位置与尺寸 → 生成模板标签页 → 模板 × 素材一次导出（等比完整放入，不足留白）" }
+                }
+                IconButton { iconName: AppIcons.close; tooltip: "关闭"; buttonSize: 28; onClicked: redboxTemplateDialog.close() }
+            }
+
+            Divider { Layout.fillWidth: true }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "红框标注图"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    readOnly: true
+                    text: redboxTemplateDialog.folderText(redboxTemplateDialog.markedFolder)
+                    placeholderText: "含红框与尺寸标签的版式图文件夹"
+                }
+                ExportButton { label: "选择…"; onClicked: redboxMarkedFolderDialog.open() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "干净底图"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    readOnly: true
+                    text: redboxTemplateDialog.folderText(redboxTemplateDialog.backgroundFolder)
+                    placeholderText: "不带红框的同一套版式图文件夹"
+                }
+                ExportButton { label: "选择…"; onClicked: redboxBackgroundFolderDialog.open() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "素材文件夹"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    readOnly: true
+                    text: redboxTemplateDialog.folderText(redboxTemplateDialog.assetsFolder)
+                    placeholderText: "要贴进红框的图片（遍历时全部使用）"
+                }
+                ExportButton { label: "选择…"; onClicked: redboxAssetsFolderDialog.open() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "输出文件夹"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    readOnly: true
+                    text: redboxTemplateDialog.folderText(redboxTemplateDialog.outputFolder)
+                    placeholderText: "所有模板输出到同一文件夹，文件名连续编号"
+                }
+                ExportButton { label: "选择…"; onClicked: redboxOutputFolderDialog.open() }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "输出尺寸"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.preferredWidth: 76
+                    Layout.preferredHeight: 34
+                    placeholderText: "宽"
+                    text: redboxTemplateDialog.outputWidth
+                    onTextChanged: redboxTemplateDialog.outputWidth = text
+                }
+                TinyLabel { text: "×" }
+                AppTextField {
+                    Layout.preferredWidth: 76
+                    Layout.preferredHeight: 34
+                    placeholderText: "高"
+                    text: redboxTemplateDialog.outputHeight
+                    onTextChanged: redboxTemplateDialog.outputHeight = text
+                }
+                TinyLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: "px；都留空 = 沿用原图尺寸。底图铺满新画布，红框按比例缩放"
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "图层数量"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.preferredWidth: 76
+                    Layout.preferredHeight: 34
+                    placeholderText: "1"
+                    text: redboxTemplateDialog.layerCount
+                    onTextChanged: redboxTemplateDialog.layerCount = text
+                }
+                TinyLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: "每个模板生成的「素材图」图层数（1~20）；多个图层初始都在红框位置，生成后可在编辑器里分别移动/改尺寸"
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "总张数"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.preferredWidth: 120
+                    Layout.preferredHeight: 34
+                    placeholderText: "留空 = 全部素材"
+                    text: redboxTemplateDialog.perTemplateCount
+                    onTextChanged: redboxTemplateDialog.perTemplateCount = text
+                }
+                TinyLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: "总输出张数，自动均分到各模板（超出组合数按上限）；各页「数量」在导出面板仍可单独改"
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "预设名称"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    placeholderText: "留空则用标注文件夹名"
+                    text: redboxTemplateDialog.presetName
+                    onTextChanged: redboxTemplateDialog.presetName = text
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                BodyLabel { text: "命名模板"; color: Theme.textMuted; Layout.preferredWidth: 76 }
+                AppTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    text: redboxTemplateDialog.fileNameTemplate
+                    onTextChanged: redboxTemplateDialog.fileNameTemplate = text
+                }
+                SelectBox {
+                    Layout.preferredWidth: 100
+                    model: [
+                        { label: "PNG", value: "png" },
+                        { label: "JPG", value: "jpg" },
+                        { label: "WEBP", value: "webp" }
+                    ]
+                    currentIndex: window.optionIndex(model, redboxTemplateDialog.fileFormat)
+                    onActivated: redboxTemplateDialog.fileFormat = currentValue
+                }
+            }
+
+            TinyLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "素材图会等比完整放进红框区域、不足处留白；所有模板输出到同一文件夹，文件名按标签页顺序连续编号（不建子目录）。生成后可在导出面板点「红框模板设置…」再次打开本窗口；源文件夹和尺寸/图层数不变时改参数再提交会复用已生成的模板页。"
+            }
+
+            TinyLabel {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: redboxTemplateDialog.errorMessage
+                color: Theme.coral
+                wrapMode: Text.Wrap
+            }
+
+            Item { Layout.fillHeight: true }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Item { Layout.fillWidth: true }
+                ExportButton { Layout.preferredWidth: 84; label: "取消"; onClicked: redboxTemplateDialog.close() }
+                ExportButton { Layout.preferredWidth: 136; label: "生成并导出"; iconName: AppIcons.check; primary: true; onClicked: redboxTemplateDialog.submit() }
+            }
+        }
+    }
+
     FileDialog {
         id: replaceImageDialog
         title: "替换图片源"
@@ -4764,6 +5101,66 @@ ApplicationWindow {
                     selected: multiTabExport.traverseMode
                     onActivated: multiTabExport.traverseMode = !multiTabExport.traverseMode
                 }
+                OptionTile {
+                    title: "合并输出"
+                    detail: "所有标签共用同一文件夹、连续编号"
+                    selected: multiTabExport.flatOutput
+                    onActivated: multiTabExport.flatOutput = !multiTabExport.flatOutput
+                }
+            }
+
+            // 红框模板参数入口：生成并导出之后弹窗会关闭，这里必须留一个
+            // 随时能再打开的可见入口（导出中也允许打开查看/修改，提交时再校验），
+            // 否则用户只能退出到首页或翻「更多命令」才能改「生成张数」等参数。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ExportButton {
+                    objectName: "redboxReopenButton"
+                    label: "红框模板设置…"
+                    iconName: AppIcons.imageAdd
+                    size: "sm"
+                    buttonHeight: 32
+                    onClicked: redboxTemplateDialog.openFresh()
+                }
+                TinyLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: multiTabExport.running
+                          ? "导出完成后可修改总张数/每页数量，或重新设置红框模板参数再导出"
+                          : "重新设置红框模板参数；源文件夹不变时复用现有模板页，不重复生成"
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TinyLabel { text: "总张数" }
+                ExportField {
+                    objectName: "multiTabTotalCountField"
+                    Layout.preferredWidth: 140
+                    placeholder: "输入总数，自动均分"
+                    readOnly: multiTabExport.running
+                    onCommitted: value => {
+                        var total = parseInt(value)
+                        if (isNaN(total) || total < 1) {
+                            window.showToast("总张数需填写 1 ~ 1000000 的整数")
+                            return
+                        }
+                        var applied = multiTabExport.distributeTotalCount(total)
+                        if (applied < total) {
+                            window.showToast("已分配 " + applied + " 张（受已选标签页可用组合上限限制）")
+                        } else {
+                            window.showToast("已把 " + total + " 张平均分配到 " + multiTabExport.selectedDocumentCount + " 个已勾选标签页")
+                        }
+                        clear()
+                    }
+                }
+                TinyLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: "填总数后回车自动均分到已勾选标签页（遍历模式不超过各页可用组合数）；下方每页「数量」仍可单独微调"
+                }
             }
 
             TinyLabel { text: "标签页任务"; color: Theme.textSecondary }
@@ -4815,7 +5212,7 @@ ApplicationWindow {
                             TinyLabel { text: "起始" }
                             ExportField { Layout.preferredWidth: 72; text: String(startIndex); readOnly: multiTabExport.running; onCommitted: value => multiTabExport.setDocumentStartIndex(index, parseInt(value) || 0) }
                             TinyLabel { text: "子目录" }
-                            ExportField { Layout.fillWidth: true; text: subdirectory; readOnly: multiTabExport.running; onCommitted: value => multiTabExport.setDocumentSubdirectory(index, value) }
+                            ExportField { Layout.fillWidth: true; text: multiTabExport.flatOutput ? "（合并输出）" : subdirectory; readOnly: multiTabExport.running || multiTabExport.flatOutput; onCommitted: value => multiTabExport.setDocumentSubdirectory(index, value) }
                         }
                         AppProgressBar {
                             Layout.fillWidth: true
@@ -5059,6 +5456,10 @@ ApplicationWindow {
                 text: "自动抠图拆分素材…"
                 enabled: window.hasOpenDocument
                 onTriggered: cutoutFolderDialog.open()
+            }
+            ShapeMenuItem {
+                text: "红框模板批量贴图…"
+                onTriggered: redboxTemplateDialog.openFresh()
             }
             ShapeMenuItem { text: "添加文字图层\tShift+F8"; enabled: window.hasOpenDocument; onTriggered: textLayerDialog.openFresh() }
             MenuSeparator { }
@@ -9835,6 +10236,7 @@ ApplicationWindow {
             presetDeleteConfirm.open()
         }
         onRequestSaveNew: window.openProjectPresetDrawerLegacy()
+        onRequestRedboxTemplate: redboxTemplateDialog.openFresh()
         onRequestToast: function(message) { showToast(message) }
         onRequestBatchCreate: function(presetId) {
             var loaded = projectPresets.loadPreset(presetId)

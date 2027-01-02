@@ -63,6 +63,10 @@ class PresetManagerViewModel(QObject):
         # QML 用它决定提示语：重复点卡片时说「已切换到该预设」而不是
         # 「已加载 3 个标签页」—— 后者会让用户以为又开了 3 个，与实际相反。
         self._last_load_reused = False
+        # 红框模板批量贴图：「源文件夹签名 → 已生成页」的对应关系。
+        # 用户改「生成张数/输出目录/命名模板/格式」后再点一次时，源文件夹没变
+        # 就直接复用已打开的模板页，不再重复生成一份 -2 预设和另外 20 个标签页。
+        self._redbox_reuse: dict = {}
 
     def _set_error(self, message: str) -> None:
         self._last_error = str(message or "")
@@ -368,6 +372,241 @@ class PresetManagerViewModel(QObject):
             description,
             self._documents_for_save(include_all=True),
         )
+
+    def _redbox_fail(self, message: str) -> dict:
+        self._set_error(message)
+        return {"ok": False, "message": str(message)}
+
+    @staticmethod
+    def _redbox_total_count(pages: int, asset_count: int, layer_count: int) -> int:
+        """模板 × 素材组合总数：每个「素材图」图层独立枚举素材文件夹。"""
+        from app.models.batch_export_coordinator import MAX_EXPORT_COUNT
+
+        per_page = 1
+        for _ in range(max(1, int(layer_count))):
+            per_page *= max(1, int(asset_count))
+            if per_page >= MAX_EXPORT_COUNT:
+                per_page = MAX_EXPORT_COUNT
+                break
+        return int(pages) * per_page
+
+    @Slot(str, str, str, str, int, int, int, result="QVariantMap")
+    def generateRedboxPreset(
+        self,
+        marked_dir: str,
+        background_dir: str,
+        assets_dir: str,
+        preset_name: str,
+        output_width: int = 0,
+        output_height: int = 0,
+        layer_count: int = 1,
+    ) -> dict:
+        """红框模板 → 识别占位框 → 生成多页预设并打开为标签页。
+
+        Args:
+            marked_dir: 红框标注图文件夹（每张模板一张，红框+尺寸标签）
+            background_dir: 干净底图文件夹（与标注图按文件名配对）
+            assets_dir: 素材文件夹（要贴进红框的图片，遍历导出时枚举全部）
+            preset_name: 预设名称（空 = 取标注文件夹名；重名自动加 -2/-3）
+            output_width: 输出画布宽度（px）；与 output_height 同时为 0 = 沿用底图原尺寸
+            output_height: 输出画布高度（px）
+            layer_count: 每个模板生成的「素材图」图层数量（1 ~ MAX_LAYER_COUNT）
+
+        Returns:
+            {"ok": True, "presetId", "presetName", "pages", "assets", "total",
+             "titles", "skipped", "warnings", "message", "reused", "rebuilt"}
+            失败时 {"ok": False, "message"}
+        """
+        from app.utils.redbox_template import (
+            MAX_CANVAS_SIDE,
+            MAX_LAYER_COUNT,
+            build_template_document,
+            list_image_files,
+            scan_templates,
+        )
+
+        if self._busy:
+            return {"ok": False, "message": self._busy_reason or "正在处理其它操作，请稍候"}
+        if self._sessions is None:
+            return self._redbox_fail("工作区不可用，无法打开模板标签页")
+
+        try:
+            out_w = int(output_width or 0)
+            out_h = int(output_height or 0)
+            layer_total = int(layer_count or 1)
+        except (TypeError, ValueError):
+            return self._redbox_fail("输出尺寸和图层数量必须是整数")
+        if out_w < 0 or out_h < 0:
+            return self._redbox_fail("输出尺寸不能为负数")
+        if (out_w > 0) != (out_h > 0):
+            return self._redbox_fail("输出尺寸需要同时填写宽度和高度（留空 = 原图尺寸）")
+        if out_w > MAX_CANVAS_SIDE or out_h > MAX_CANVAS_SIDE:
+            return self._redbox_fail(f"输出尺寸单边不能超过 {MAX_CANVAS_SIDE} 像素")
+        if layer_total < 1 or layer_total > MAX_LAYER_COUNT:
+            return self._redbox_fail(f"图层数量需在 1 ~ {MAX_LAYER_COUNT} 之间")
+        canvas_size = (out_w, out_h) if out_w > 0 else None
+        structure = (out_w, out_h, layer_total)
+
+        marked = self._local_path(marked_dir)
+        background = self._local_path(background_dir)
+        assets = self._local_path(assets_dir)
+        if not os.path.isdir(marked):
+            return self._redbox_fail("请选择红框标注图文件夹")
+        if not os.path.isdir(background):
+            return self._redbox_fail("请选择干净底图文件夹")
+        if not os.path.isdir(assets):
+            return self._redbox_fail("请选择素材文件夹")
+        asset_files = list_image_files(assets)
+        if not asset_files:
+            return self._redbox_fail("素材文件夹里没有可用图片")
+
+        # 同一组源文件夹再次提交：
+        # - 输出尺寸/图层数量没变 → 复用已打开的模板页（只改导出参数，不重建标签页）；
+        # - 尺寸/图层数量变了 → 原地重建同一个预设的页面，避免留下一堆 -2/-3 预设与重复标签页。
+        reuse_key = (marked, background, assets, str(preset_name or "").strip())
+        reuse = self._redbox_reuse.get(reuse_key)
+        if reuse and tuple(reuse.get("structure") or (0, 0, 1)) == structure:
+            preset_id = str(reuse.get("presetId") or "")
+            titles = list(reuse.get("titles") or [])
+            if preset_id and titles and len(self._workspace_pages_for_preset(preset_id)) >= len(titles):
+                assets_count = int(reuse.get("assets") or len(asset_files))
+                return {
+                    "ok": True,
+                    "reused": True,
+                    "rebuilt": False,
+                    "message": f"复用已生成的 {len(titles)} 个模板标签页（未重复创建）",
+                    "presetId": preset_id,
+                    "presetName": str(reuse.get("presetName") or ""),
+                    "pages": len(titles),
+                    "assets": assets_count,
+                    "total": self._redbox_total_count(len(titles), assets_count, layer_total),
+                    "titles": titles,
+                    "skipped": [],
+                    "warnings": [],
+                }
+
+        if bool(getattr(self._workspace, "operationsBlocked", False)):
+            return self._redbox_fail("当前正在导出，请等导出完成或取消后再重新生成模板")
+
+        self._set_busy(True, "正在识别红框模板…")
+        replaced = False
+        try:
+            templates, skipped = scan_templates(marked, background)
+            if not templates:
+                detail = "；".join(f"{name}：{reason}" for name, reason in skipped[:3])
+                return self._redbox_fail(
+                    "没有识别到可用的红框模板" + (f"（{detail}）" if detail else "")
+                )
+
+            documents = [
+                build_template_document(
+                    tpl, assets, canvas_size=canvas_size, layer_count=layer_total
+                )
+                for tpl in templates
+            ]
+
+            preset_id = ""
+            name = ""
+            if reuse and reuse.get("presetId") and self._preset_exists(str(reuse["presetId"])):
+                old_id = str(reuse["presetId"])
+                can_replace = True
+                if self._sessions is not None:
+                    can_replace = bool(self._sessions.closeDocumentsFromPreset(old_id))
+                if can_replace:
+                    updated, _reason = self._manager.update_preset_documents(old_id, documents)
+                    if updated:
+                        preset_id = old_id
+                        name = str(reuse.get("presetName") or "") or (
+                            str(preset_name or "").strip()
+                            or os.path.basename(os.path.normpath(marked))
+                            or "红框模板"
+                        )
+                        replaced = True
+
+            if not replaced:
+                base_name = (
+                    str(preset_name or "").strip()
+                    or os.path.basename(os.path.normpath(marked))
+                    or "红框模板"
+                )
+                name = base_name
+                suffix = 2
+                while self._name_exists(name):
+                    name = f"{base_name}-{suffix}"
+                    suffix += 1
+
+                total = self._redbox_total_count(len(documents), len(asset_files), layer_total)
+                description = (
+                    f"红框模板自动生成：{len(documents)} 个模板 × {len(asset_files)} 张素材"
+                    f" = {total} 张"
+                )
+                if layer_total > 1:
+                    description += f"（每个模板 {layer_total} 个素材图层）"
+                preset_id = self._manager.save_preset_documents(name, description, documents, {})
+                if not isinstance(preset_id, str) or not preset_id:
+                    return self._redbox_fail(self._manager_error("保存预设失败"))
+        except Exception as error:  # noqa: BLE001 - 反馈给界面而不是抛穿 QML
+            return self._redbox_fail(f"生成模板失败：{error}")
+        finally:
+            self._set_busy(False)
+
+        self._invalidate_preset_caches(preset_id)
+        try:
+            self._thumbnail_service().request(preset_id, force=True)
+        except Exception:
+            pass
+        self.presetsChanged.emit()
+        self.viewChanged.emit()
+
+        opened = int(self.loadPreset(preset_id) or 0)
+        # 预设页打开后会话默认标题是「未命名-N.cmp」；这里把刚打开的页
+        # 改回模板名（31 / 32 …），标签栏与多标签导出的标题才对得上。
+        titles = [tpl.title for tpl in templates]
+        if self._sessions is not None:
+            try:
+                for index in range(int(self._sessions.count or 0)):
+                    document = self._sessions.documentAt(index)
+                    if document is None:
+                        continue
+                    if str(getattr(document, "source_preset_id", "") or "") != preset_id:
+                        continue
+                    page = int(getattr(document, "source_preset_page", -1))
+                    if 0 <= page < len(titles):
+                        self._sessions.renameDocument(index, titles[page])
+            except Exception:
+                pass
+        warnings = [
+            f"{tpl.title}：{'；'.join(tpl.warnings)}" for tpl in templates if tpl.warnings
+        ]
+        self._redbox_reuse[reuse_key] = {
+            "presetId": preset_id,
+            "presetName": name,
+            "titles": titles,
+            "assets": len(asset_files),
+            "structure": structure,
+        }
+        total = self._redbox_total_count(len(documents), len(asset_files), layer_total)
+        if replaced:
+            message = f"已按新尺寸/图层数量重建 {len(documents)} 个模板页"
+        else:
+            message = (
+                f"已生成 {len(documents)} 个模板（{len(asset_files)} 张素材，"
+                f"共 {total} 张），打开 {opened} 个标签页"
+            )
+        return {
+            "ok": True,
+            "reused": bool(replaced),
+            "rebuilt": bool(replaced),
+            "message": message,
+            "presetId": preset_id,
+            "presetName": name,
+            "pages": len(documents),
+            "assets": len(asset_files),
+            "total": total,
+            "titles": titles,
+            "skipped": [f"{name_}：{reason}" for name_, reason in skipped],
+            "warnings": warnings,
+        }
 
     @Slot(str, result="QVariantMap")
     def savePresetFromWorkspace(self, preset_id: str) -> dict:

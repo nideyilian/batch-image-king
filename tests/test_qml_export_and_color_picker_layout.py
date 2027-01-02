@@ -107,9 +107,10 @@ def test_related_parameter_groups_use_compact_adaptive_controls():
     multi_start = qml_source.index('Text { text: "多标签批量导出"')
     multi_end = qml_source.index('TinyLabel { text: "标签页任务"', multi_start)
     multi_block = qml_source[multi_start:multi_end]
-    assert multi_block.count("OptionTile {") == 2
+    assert multi_block.count("OptionTile {") == 3
     assert "selected: multiTabExport.avoidDuplicates" in multi_block
     assert "selected: multiTabExport.traverseMode" in multi_block
+    assert "selected: multiTabExport.flatOutput" in multi_block
 
     advanced_start = qml_source.index('objectName: "batchExportAdvancedDialog"')
     advanced_end = qml_source.index('objectName: "batchExportDrawer"', advanced_start)

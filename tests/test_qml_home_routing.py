@@ -35,7 +35,7 @@ class _Args:
         "show_crop_tools", "show_vector_path", "show_multi_select", "show_grouped_layers",
         "show_batch_export", "show_batch_advanced", "show_batch_unique",
         "show_multi_tab_export", "show_effects", "show_close_confirm",
-        "show_text_layer_dialog", "show_shaped_layer_dialog", "show_guides",
+        "show_text_layer_dialog", "show_shaped_layer_dialog", "show_redbox_template", "show_guides",
         "show_canvas_presets", "show_project_presets", "show_data_relations",
         "show_size_match",
     )

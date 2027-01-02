@@ -49,6 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--show-rename-category", action="store_true", help="展示预设工作台的分类重命名弹窗")
     parser.add_argument("--show-text-layer-dialog", action="store_true", help="展示原生文字图层创建弹窗")
     parser.add_argument("--show-shaped-layer-dialog", action="store_true", help="展示原生异形图层创建弹窗")
+    parser.add_argument("--show-redbox-template", action="store_true", help="展示红框模板批量贴图弹窗")
     parser.add_argument("--show-close-confirm", action="store_true", help="启动后打开未保存文档关闭确认")
     parser.add_argument("--demo-effects", action="store_true", help="为选中图片图层应用演示效果")
     parser.add_argument("--select-layer", type=int, help="启动后选中指定图层索引")
